@@ -5,7 +5,7 @@
  * and complete room lifecycle management (Available -> Occupied -> Cleaning -> Available).
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
@@ -18,6 +18,8 @@ import {
   KeyboardAvoidingView,
   Platform,
   Linking,
+  useWindowDimensions,
+  Keyboard,
 } from 'react-native';
 import { colors } from '../theme/colors';
 import { typography } from '../theme/typography';
@@ -118,6 +120,30 @@ export const CheckInRoomsScreen: React.FC = () => {
   const [walkInIdNumber, setWalkInIdNumber] = useState('');
   const [walkInDocType, setWalkInDocType] = useState<'id_front' | 'id_back'>('id_front');
   const [walkInSubmitting, setWalkInSubmitting] = useState(false);
+  // Walk-in popup sizing. On Android (old architecture, used by the APK) a transparent Modal is
+  // first laid out at a size taller than the visible screen, so a card sized in % of it ran off
+  // the bottom and its last part could not be scrolled into view until something re-rendered.
+  // Size the card from the real window height instead, anchor it to the top, and re-lay out the
+  // form once the popup has finished opening.
+  const { height: windowHeight } = useWindowDimensions();
+  const walkInTopGap = Math.max(16, Math.round(windowHeight * 0.05));
+  // Keep the card above the on-screen keyboard (its height no longer follows the popup layer).
+  const [walkInKeyboard, setWalkInKeyboard] = useState(0);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', (e) => setWalkInKeyboard(e.endCoordinates?.height || 0));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setWalkInKeyboard(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  const walkInCardHeight = Math.round(
+    walkInKeyboard > 0
+      ? Math.max(260, Math.min(windowHeight * 0.84, windowHeight - walkInKeyboard - walkInTopGap - 16))
+      : windowHeight * 0.84
+  );
+  const [walkInLayoutKey, setWalkInLayoutKey] = useState(0);
+  const [walkInRelayout, setWalkInRelayout] = useState(0);
   const walkInDocs = useAttachments();
 
   // --- Room Reassignment & Pending Check-in Modal ---
@@ -811,12 +837,22 @@ export const CheckInRoomsScreen: React.FC = () => {
         subtitle={docsBooking ? `${docsBooking.bookingReference} • Room ${docsBooking.roomNumber ?? '-'}` : undefined}
       />
 
-      <Modal visible={showWalkInModal} animationType="slide" transparent>
+      <Modal
+        visible={showWalkInModal}
+        animationType="slide"
+        transparent
+        onRequestClose={() => !walkInSubmitting && setShowWalkInModal(false)}
+        onShow={() => {
+          setWalkInLayoutKey((k) => k + 1);
+          // ...and once more after the slide-in animation, when Android has the final size.
+          setTimeout(() => setWalkInRelayout((n) => n + 1), 450);
+        }}
+      >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.modalOverlay}
+          style={[styles.modalOverlay, styles.walkInOverlay, { paddingTop: walkInTopGap }]}
         >
-          <View style={[styles.modalCard, styles.walkInCard]}>
+          <View style={[styles.modalCard, { height: walkInCardHeight, maxHeight: walkInCardHeight }]}>
             <View style={styles.modalHeader}>
               <View>
                 <Text style={styles.modalTitle}>Walk-In Room Booking & Check-In</Text>
@@ -828,8 +864,9 @@ export const CheckInRoomsScreen: React.FC = () => {
             </View>
 
             <ScrollView
+              key={`walkin-${walkInLayoutKey}`}
               style={styles.walkInScroll}
-              contentContainerStyle={styles.walkInScrollContent}
+              contentContainerStyle={[styles.walkInScrollContent, { paddingBottom: spacing.xl + (walkInRelayout % 2) }]}
               showsVerticalScrollIndicator
               keyboardShouldPersistTaps="handled"
               nestedScrollEnabled
@@ -1628,7 +1665,7 @@ const styles = StyleSheet.create({
   },
   floorHeaderText: { ...typography.bodySemiBold, color: colors.primaryNavy },
   floorHeaderCount: { ...typography.caption, color: colors.textSecondary },
-  walkInCard: { height: '92%' },
+  walkInOverlay: { justifyContent: 'flex-start' },
   walkInScroll: { flex: 1 },
   walkInScrollContent: { paddingBottom: spacing.xl },
   modalScroll: { flexGrow: 0, flexShrink: 1 },
