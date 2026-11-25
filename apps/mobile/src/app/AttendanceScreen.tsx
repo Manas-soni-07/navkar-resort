@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
@@ -20,6 +20,8 @@ import { Badge } from '../components/common/Badge';
 import { Icon } from '../components/common/Icon';
 import { Button } from '../components/common/Button';
 import { StaffDepartment, StaffShift, AttendanceStatus, StaffMember } from '../types/hotel';
+import { apiClient } from '../services/apiClient';
+import { MiniCalendarModal, istToday, addDays, formatDayLabel } from '../components/common/MiniCalendarModal';
 
 export const AttendanceScreen: React.FC = () => {
   const { goBack } = useNavigation();
@@ -42,9 +44,50 @@ export const AttendanceScreen: React.FC = () => {
     isAdmin ? 'all' : managerAssignedHotelId
   );
 
-  // Date State (Defaults to Today)
-  const todayStr = '17 Nov 2026';
-  const [selectedDate, setSelectedDate] = useState<string>('Today');
+  // Date (Indian calendar day, YYYY-MM-DD). Defaults to today.
+  const today = istToday();
+  const [selectedDate, setSelectedDate] = useState<string>(today);
+  const [showCalendar, setShowCalendar] = useState(false);
+  const isToday = selectedDate === today;
+  const dateLabel = formatDayLabel(selectedDate);
+
+  // This screen loads its own staff list (all hotels the user may see) and the marks for the
+  // chosen day, so new staff appear immediately and taps don't wait for a full app reload.
+  const [roster, setRoster] = useState<StaffMember[]>(allStaff);
+  const [marks, setMarks] = useState<Record<string, AttendanceStatus>>({});
+  const [loadingDay, setLoadingDay] = useState(false);
+  const scopeHotel = isAdmin ? 'all' : managerAssignedHotelId;
+
+  const loadRoster = useCallback(async () => {
+    try {
+      setRoster(await apiClient.getStaff(scopeHotel));
+    } catch (e: any) {
+      Alert.alert('Attendance', e?.message || 'Could not load staff.');
+    }
+  }, [scopeHotel]);
+
+  const loadMarks = useCallback(async () => {
+    setLoadingDay(true);
+    try {
+      const rows = await apiClient.getAttendance(scopeHotel, selectedDate);
+      const next: Record<string, AttendanceStatus> = {};
+      rows.forEach((r: any) => {
+        next[r.staffId] = String(r.status).toLowerCase() as AttendanceStatus;
+      });
+      setMarks(next);
+    } catch (e: any) {
+      Alert.alert('Attendance', e?.message || 'Could not load attendance for this day.');
+    } finally {
+      setLoadingDay(false);
+    }
+  }, [scopeHotel, selectedDate]);
+
+  useEffect(() => {
+    loadRoster();
+  }, [loadRoster]);
+  useEffect(() => {
+    loadMarks();
+  }, [loadMarks]);
 
   // Search & Filter
   const [searchQuery, setSearchQuery] = useState('');
@@ -74,7 +117,7 @@ export const AttendanceScreen: React.FC = () => {
 
   // Filtered staff list
   const filteredStaff = useMemo(() => {
-    return allStaff.filter((member) => {
+    return roster.filter((member) => {
       // Hotel constraint
       if (!isAdmin) {
         if (member.hotelId !== managerAssignedHotelId) return false;
@@ -93,40 +136,63 @@ export const AttendanceScreen: React.FC = () => {
 
       return matchesSearch && matchesDept;
     });
-  }, [allStaff, isAdmin, managerAssignedHotelId, filterHotelId, searchQuery, selectedDept]);
+  }, [roster, isAdmin, managerAssignedHotelId, filterHotelId, searchQuery, selectedDept]);
 
-  // Reactive Attendance Counts
+  // Reactive Attendance Counts (for the selected day)
   const counts = useMemo(() => {
+    const st = (id: string) => marks[id];
     const total = filteredStaff.length;
-    const present = filteredStaff.filter(
-      (s) => s.status === 'present' || s.status === 'late'
-    ).length;
-    const halfDay = filteredStaff.filter((s) => s.status === 'half_day').length;
-    const absent = filteredStaff.filter((s) => s.status === 'absent').length;
-    const onLeave = filteredStaff.filter((s) => s.status === 'on_leave').length;
-    return { total, present, halfDay, absent, onLeave };
-  }, [filteredStaff]);
+    const present = filteredStaff.filter((s) => st(s.id) === 'present' || st(s.id) === 'late').length;
+    const halfDay = filteredStaff.filter((s) => st(s.id) === 'half_day').length;
+    const absent = filteredStaff.filter((s) => st(s.id) === 'absent').length;
+    const onLeave = filteredStaff.filter((s) => st(s.id) === 'on_leave').length;
+    const notMarked = total - present - halfDay - absent - onLeave;
+    return { total, present, halfDay, absent, onLeave, notMarked };
+  }, [filteredStaff, marks]);
 
-  // Set individual staff status
-  const handleSetStatus = (staffId: string, status: AttendanceStatus) => {
-    const checkIn =
-      status === 'present' ? '08:00 AM' : status === 'half_day' ? '01:00 PM' : undefined;
-    updateStaffAttendance(staffId, status, checkIn);
+  // Save one mark. The button changes at once; the server is updated in the background and
+  // the change is undone (with a message) only if saving fails.
+  const saveMark = useCallback(
+    async (member: StaffMember, status: AttendanceStatus) => {
+      await apiClient.recordAttendance({ staffId: member.id, hotelId: member.hotelId, status, date: selectedDate });
+    },
+    [selectedDate]
+  );
+
+  const handleSetStatus = (member: StaffMember, status: AttendanceStatus) => {
+    const previous = marks[member.id];
+    if (previous === status) return;
+    setMarks((m) => ({ ...m, [member.id]: status }));
+    saveMark(member, status).catch((e: any) => {
+      setMarks((m) => {
+        const copy = { ...m };
+        if (previous) copy[member.id] = previous;
+        else delete copy[member.id];
+        return copy;
+      });
+      Alert.alert('Not Saved', `${member.fullName}: ${e?.message || 'Could not save attendance. Check your internet.'}`);
+    });
   };
 
-  // Mark All Present Shortcut
+  // Mark All Present Shortcut (only staff not yet marked, so earlier marks are kept)
   const handleMarkAllPresent = () => {
-    if (filteredStaff.length === 0) {
-      Alert.alert('No Staff', 'No staff members currently found to mark.');
+    const targets = filteredStaff.filter((m) => !marks[m.id]);
+    if (targets.length === 0) {
+      Alert.alert('Nothing to Mark', 'Everyone in this list already has a mark for this day.');
       return;
     }
-    filteredStaff.forEach((member) => {
-      updateStaffAttendance(member.id, 'present', '08:00 AM');
+    setMarks((m) => {
+      const copy = { ...m };
+      targets.forEach((t) => (copy[t.id] = 'present'));
+      return copy;
     });
-    Alert.alert(
-      'Attendance Marked',
-      `All ${filteredStaff.length} employees have been marked as Present for ${selectedDate === 'Today' ? todayStr : selectedDate}.`
-    );
+    Promise.allSettled(targets.map((t) => saveMark(t, 'present'))).then((results) => {
+      const failed = results.filter((r) => r.status === 'rejected').length;
+      if (failed > 0) {
+        Alert.alert('Some Marks Not Saved', `${failed} of ${targets.length} could not be saved. Reloading this day.`);
+        loadMarks();
+      }
+    });
   };
 
   // Create Staff Member
@@ -138,24 +204,29 @@ export const AttendanceScreen: React.FC = () => {
 
     const salaryVal = parseFloat(newSalary) || 18000;
 
+    const name = newFullName.trim();
     addStaffMember({
       hotelId: isAdmin ? newHotelId : managerAssignedHotelId,
-      fullName: newFullName.trim(),
+      fullName: name,
       role: newRole.trim(),
       department: newDept,
       shift: newShift,
       status: 'present',
-      checkInTime: '08:00 AM',
-      phone: newPhone.trim() || '+91 98290 00000',
+      checkInTime: '09:00 AM',
+      phone: newPhone.trim(),
       monthlySalary: salaryVal,
-    });
+    })
+      .then(() => {
+        loadRoster();
+        Alert.alert('Staff Added', `${name} has been added. Mark their attendance below.`);
+      })
+      .catch((e: any) => Alert.alert('Not Saved', e?.message || 'Could not add the staff member.'));
 
     setNewFullName('');
     setNewRole('');
     setNewPhone('');
     setNewSalary('');
     setShowAddModal(false);
-    Alert.alert('Staff Added', `${newFullName.trim()} has been added to the active roster.`);
   };
 
   const getHotelName = (id: string) => {
@@ -239,29 +310,66 @@ export const AttendanceScreen: React.FC = () => {
 
         {/* Date Selector Bar */}
         <View style={styles.dateSelectorCard}>
-          <View style={styles.dateLabelRow}>
-            <Icon name="calendar" size={15} color={colors.primaryNavy} />
-            <Text style={styles.dateMainText}>
-              {selectedDate === 'Today' ? `Today: ${todayStr}` : selectedDate}
-            </Text>
-          </View>
+          <TouchableOpacity
+            style={styles.dateLabelRow}
+            onPress={() => setShowCalendar(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Choose attendance date"
+          >
+            <View style={styles.calendarBtn}>
+              <Icon name="calendar" size={16} color={colors.primaryNavy} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.dateMainText}>
+                {isToday ? `Today • ${dateLabel}` : dateLabel}
+              </Text>
+              <Text style={styles.dateHint}>
+                {loadingDay ? 'Loading this day…' : 'Tap to pick another day'}
+              </Text>
+            </View>
+            <Icon name="chevron-down" size={16} color={colors.textSecondary} />
+          </TouchableOpacity>
           <View style={styles.datePillsRow}>
-            {['Yesterday', 'Today', 'Tomorrow'].map((d) => {
+            {[
+              ['Yesterday', addDays(today, -1)],
+              ['Today', today],
+            ].map(([label, d]) => {
               const isSelected = selectedDate === d;
               return (
                 <TouchableOpacity
-                  key={d}
+                  key={label}
                   onPress={() => setSelectedDate(d)}
                   style={[styles.datePill, isSelected && styles.datePillActive]}
                 >
                   <Text style={[styles.datePillText, isSelected && styles.datePillTextActive]}>
-                    {d}
+                    {label}
                   </Text>
                 </TouchableOpacity>
               );
             })}
+            <TouchableOpacity
+              onPress={() => setShowCalendar(true)}
+              style={[styles.datePill, !isToday && selectedDate !== addDays(today, -1) && styles.datePillActive]}
+            >
+              <Text
+                style={[
+                  styles.datePillText,
+                  !isToday && selectedDate !== addDays(today, -1) && styles.datePillTextActive,
+                ]}
+              >
+                Pick date
+              </Text>
+            </TouchableOpacity>
           </View>
         </View>
+        <MiniCalendarModal
+          visible={showCalendar}
+          value={selectedDate}
+          maxDate={today}
+          title="Show attendance for"
+          onSelect={setSelectedDate}
+          onClose={() => setShowCalendar(false)}
+        />
 
         {/* KPI Counter Checklist Bar */}
         <View style={styles.summaryBar}>
@@ -298,7 +406,9 @@ export const AttendanceScreen: React.FC = () => {
           style={styles.markAllBtn}
         >
           <Icon name="check-circle" size={16} color="#FFFFFF" />
-          <Text style={styles.markAllBtnText}>Mark All Present for Today</Text>
+          <Text style={styles.markAllBtnText}>
+            {isToday ? 'Mark Everyone Not Marked as Present' : `Mark Everyone Not Marked as Present (${dateLabel})`}
+          </Text>
         </TouchableOpacity>
 
         {/* Search Input */}
@@ -338,15 +448,18 @@ export const AttendanceScreen: React.FC = () => {
           <Text style={styles.rosterTitle}>
             DAILY ATTENDANCE CHECKLIST ({filteredStaff.length} EMPLOYEES)
           </Text>
-          <Text style={styles.rosterHint}>One-tap direct marking</Text>
+          <Text style={styles.rosterHint}>
+            {counts.notMarked > 0 ? `${counts.notMarked} not marked yet` : 'All marked'}
+          </Text>
         </View>
 
         {/* Staff Checklist Cards */}
         {filteredStaff.map((member) => {
-          const isPresent = member.status === 'present' || member.status === 'late';
-          const isHalfDay = member.status === 'half_day';
-          const isAbsent = member.status === 'absent';
-          const isLeave = member.status === 'on_leave';
+          const mark = marks[member.id];
+          const isPresent = mark === 'present' || mark === 'late';
+          const isHalfDay = mark === 'half_day';
+          const isAbsent = mark === 'absent';
+          const isLeave = mark === 'on_leave';
 
           return (
             <View key={member.id} style={styles.staffCard}>
@@ -390,8 +503,8 @@ export const AttendanceScreen: React.FC = () => {
               <View style={styles.statusButtonsContainer}>
                 {/* Present Button */}
                 <TouchableOpacity
-                  activeOpacity={0.8}
-                  onPress={() => handleSetStatus(member.id, 'present')}
+                  activeOpacity={0.6}
+                  onPress={() => handleSetStatus(member, 'present')}
                   style={[
                     styles.statusBtn,
                     isPresent ? styles.statusBtnPresentActive : styles.statusBtnInactive,
@@ -409,8 +522,8 @@ export const AttendanceScreen: React.FC = () => {
 
                 {/* Half Day Button */}
                 <TouchableOpacity
-                  activeOpacity={0.8}
-                  onPress={() => handleSetStatus(member.id, 'half_day')}
+                  activeOpacity={0.6}
+                  onPress={() => handleSetStatus(member, 'half_day')}
                   style={[
                     styles.statusBtn,
                     isHalfDay ? styles.statusBtnHalfActive : styles.statusBtnInactive,
@@ -428,8 +541,8 @@ export const AttendanceScreen: React.FC = () => {
 
                 {/* Absent Button */}
                 <TouchableOpacity
-                  activeOpacity={0.8}
-                  onPress={() => handleSetStatus(member.id, 'absent')}
+                  activeOpacity={0.6}
+                  onPress={() => handleSetStatus(member, 'absent')}
                   style={[
                     styles.statusBtn,
                     isAbsent ? styles.statusBtnAbsentActive : styles.statusBtnInactive,
@@ -447,8 +560,8 @@ export const AttendanceScreen: React.FC = () => {
 
                 {/* Leave Button */}
                 <TouchableOpacity
-                  activeOpacity={0.8}
-                  onPress={() => handleSetStatus(member.id, 'on_leave')}
+                  activeOpacity={0.6}
+                  onPress={() => handleSetStatus(member, 'on_leave')}
                   style={[
                     styles.statusBtn,
                     isLeave ? styles.statusBtnLeaveActive : styles.statusBtnInactive,
@@ -674,15 +787,26 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     marginBottom: spacing.sm,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    gap: spacing.sm,
     ...shadows.sm,
   },
   dateLabelRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+  },
+  calendarBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: colors.primaryTint,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dateHint: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    marginTop: 1,
   },
   dateMainText: {
     ...typography.caption,
@@ -691,11 +815,13 @@ const styles = StyleSheet.create({
   },
   datePillsRow: {
     flexDirection: 'row',
-    gap: 4,
+    gap: 6,
   },
   datePill: {
+    flex: 1,
+    alignItems: 'center',
     paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingVertical: 8,
     borderRadius: borderRadius.sm,
     backgroundColor: colors.surfaceSubtle,
     borderWidth: 1,

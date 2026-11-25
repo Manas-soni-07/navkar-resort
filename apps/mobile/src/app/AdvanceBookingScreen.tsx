@@ -28,7 +28,9 @@ import { Input } from '../components/common/Input';
 import { Badge } from '../components/common/Badge';
 import { Icon } from '../components/common/Icon';
 import { Button } from '../components/common/Button';
-import { formatCurrency, formatDate } from '../utils/formatters';
+import { formatCurrency, formatDate, formatClock } from '../utils/formatters';
+import { apiClient } from '../services/apiClient';
+import { istToday, addDays } from '../components/common/MiniCalendarModal';
 import { Booking } from '../types/hotel';
 
 export const AdvanceBookingScreen: React.FC = () => {
@@ -39,7 +41,16 @@ export const AdvanceBookingScreen: React.FC = () => {
     selectedHotel,
     createBooking,
     cancelBooking,
+    refresh,
   } = useHotel();
+
+  const hotelCheckIn = formatClock(selectedHotel.checkInTime, '12:00 PM');
+  const hotelCheckOut = formatClock(selectedHotel.checkOutTime, '11:00 AM');
+  const hotelRoomCount = rooms.filter((r) => r.hotelId === selectedHotel.id).length || selectedHotel.totalRooms || 0;
+  const nightsBetween = (a: string, b: string) => {
+    const n = Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
+    return Number.isFinite(n) ? n : 0;
+  };
 
   // Mode: 'normal' vs 'event'
   const [activeTab, setActiveTab] = useState<'normal' | 'event'>('normal');
@@ -52,8 +63,8 @@ export const AdvanceBookingScreen: React.FC = () => {
   const [guestPhone, setGuestPhone] = useState('+91 ');
   const [guestEmail, setGuestEmail] = useState('');
   const [guestAddress, setGuestAddress] = useState('');
-  const [checkInDate, setCheckInDate] = useState('2026-11-20');
-  const [checkOutDate, setCheckOutDate] = useState('2026-11-23');
+  const [checkInDate, setCheckInDate] = useState(istToday());
+  const [checkOutDate, setCheckOutDate] = useState(addDays(istToday(), 1));
   const [adults, setAdults] = useState('2');
   const [children, setChildren] = useState('0');
   const [roomType, setRoomType] = useState('Deluxe Room');
@@ -66,8 +77,8 @@ export const AdvanceBookingScreen: React.FC = () => {
 
   // Event specific fields
   const [eventName, setEventName] = useState('');
-  const [requiredRooms, setRequiredRooms] = useState('15');
-  const [allocatedRooms, setAllocatedRooms] = useState('10');
+  const [requiredRooms, setRequiredRooms] = useState('');
+  const [allocatedRooms, setAllocatedRooms] = useState('');
 
   // Additional Allocation Modal
   const [allocateModalVisible, setAllocateModalVisible] = useState(false);
@@ -105,19 +116,19 @@ export const AdvanceBookingScreen: React.FC = () => {
     setGuestPhone('+91 ');
     setGuestEmail('');
     setGuestAddress('');
-    setCheckInDate('2026-11-20');
-    setCheckOutDate('2026-11-23');
-    setAdults(type === 'event' ? '25' : '2');
-    setChildren(type === 'event' ? '5' : '0');
+    setCheckInDate(istToday());
+    setCheckOutDate(addDays(istToday(), 1));
+    setAdults('2');
+    setChildren('0');
     setRoomType('Deluxe Room');
-    setTotalRoomsCount(type === 'event' ? '10' : '1');
+    setTotalRoomsCount('1');
     setRoomPrice('2500');
-    setAdvanceAmount(type === 'event' ? '25000' : '2500');
+    setAdvanceAmount('0');
     setPaymentMethod('UPI');
     setSpecialNotes('');
-    setEventName(type === 'event' ? 'Mittal Family Wedding' : '');
-    setRequiredRooms('15');
-    setAllocatedRooms('10');
+    setEventName('');
+    setRequiredRooms('');
+    setAllocatedRooms('');
     setShowAddModal(true);
   };
 
@@ -134,11 +145,30 @@ export const AdvanceBookingScreen: React.FC = () => {
     }
 
     const price = parseFloat(roomPrice) || 2500;
-    const count = parseInt(totalRoomsCount, 10) || 1;
+    const count = parseInt(totalRoomsCount, 10) || 0;
     const req = parseInt(requiredRooms, 10) || 0;
-    const alloc = parseInt(allocatedRooms, 10) || count;
+    const alloc = bookingType === 'event' ? parseInt(allocatedRooms, 10) || req : count;
     const rem = Math.max(0, req - alloc);
     const advance = parseFloat(advanceAmount) || 0;
+    const nights = nightsBetween(checkInDate, checkOutDate);
+    const roomsBooked = bookingType === 'event' ? alloc : count;
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(checkInDate) || !/^\d{4}-\d{2}-\d{2}$/.test(checkOutDate) || nights < 1) {
+      Alert.alert('Check Dates', 'Enter dates as YYYY-MM-DD, with check-out at least one day after check-in.');
+      return;
+    }
+    if (bookingType === 'event' && req < 1) {
+      Alert.alert('Required Field', 'Enter how many rooms the event needs in total.');
+      return;
+    }
+    if (roomsBooked < 1) {
+      Alert.alert('Required Field', 'Enter the number of rooms.');
+      return;
+    }
+    if (hotelRoomCount > 0 && Math.max(roomsBooked, req) > hotelRoomCount) {
+      Alert.alert('Too Many Rooms', `${selectedHotel.name} has ${hotelRoomCount} rooms. You entered ${Math.max(roomsBooked, req)}.`);
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -150,10 +180,11 @@ export const AdvanceBookingScreen: React.FC = () => {
         roomCategory: roomType as any,
         checkInDate,
         checkOutDate,
-        nightsCount: 3,
-        numberOfGuests: parseInt(adults, 10) + parseInt(children, 10),
+        nightsCount: nights,
+        numberOfGuests: (parseInt(adults, 10) || 1) + (parseInt(children, 10) || 0),
+        totalRooms: roomsBooked,
         status: 'confirmed',
-        totalAmount: price * (bookingType === 'event' ? alloc : count) * 3,
+        totalAmount: price * roomsBooked * nights,
         depositPaid: advance,
         paymentStatus: advance > 0 ? 'partial' : 'unpaid',
         specialRequests: specialNotes,
@@ -167,7 +198,7 @@ export const AdvanceBookingScreen: React.FC = () => {
       });
 
       setShowAddModal(false);
-      Alert.alert('Success', 'Booking confirmed and recorded in database.');
+      Alert.alert('Booking Saved', `${roomsBooked} ${roomsBooked === 1 ? 'room' : 'rooms'} booked for ${nights} ${nights === 1 ? 'night' : 'nights'}.`);
     } catch (err: any) {
       console.error('Failed to create booking:', err);
       Alert.alert(
@@ -185,24 +216,21 @@ export const AdvanceBookingScreen: React.FC = () => {
     setAllocateModalVisible(true);
   };
 
-  const handleSaveAdditionalAllocation = () => {
+  const handleSaveAdditionalAllocation = async () => {
     if (!selectedEventBooking) return;
     const extra = parseInt(extraRoomsCount, 10) || 0;
     if (extra <= 0) {
       Alert.alert('Invalid Count', 'Please enter a valid room count');
       return;
     }
-
-    const currentAlloc = selectedEventBooking.allocatedRooms || selectedEventBooking.numberOfGuests || 1;
-    const required = selectedEventBooking.requiredRooms || currentAlloc;
-    const newAlloc = currentAlloc + extra;
-    const newRem = Math.max(0, required - newAlloc);
-
-    selectedEventBooking.allocatedRooms = newAlloc;
-    selectedEventBooking.remainingRooms = newRem;
-
-    setAllocateModalVisible(false);
-    Alert.alert('Allocation Updated', `${extra} additional rooms successfully allocated.`);
+    try {
+      const r = await apiClient.allocateEventRooms(selectedEventBooking.id, extra);
+      setAllocateModalVisible(false);
+      await refresh();
+      Alert.alert('Allocation Updated', `Allocated ${r.allocatedRooms} of ${r.requiredRooms} rooms (${r.remainingRooms} remaining).`);
+    } catch (e: any) {
+      Alert.alert('Not Saved', e?.message || 'Could not update the room allocation.');
+    }
   };
 
   return (
@@ -279,9 +307,10 @@ export const AdvanceBookingScreen: React.FC = () => {
 
         {filteredBookings.map((b) => {
           const isEvent = b.bookingType === 'event' || Boolean(b.eventName);
-          const req = b.requiredRooms || 15;
-          const alloc = b.allocatedRooms || 10;
-          const rem = b.remainingRooms !== undefined ? b.remainingRooms : Math.max(0, req - alloc);
+          const alloc = b.allocatedRooms || b.totalRooms || 0;
+          const req = b.requiredRooms || alloc;
+          const rem = Math.max(0, req - alloc);
+          const roomsCount = b.totalRooms || b.allocatedRooms || 1;
 
           return (
             <Card key={b.id} padding="lg" variant="elevated" style={styles.bookingCard}>
@@ -338,7 +367,13 @@ export const AdvanceBookingScreen: React.FC = () => {
                 <View style={styles.stayRow}>
                   <Icon name="clock" size={14} color={colors.textSecondary} />
                   <Text style={styles.stayText}>
-                    {formatDate(b.checkInDate)} → {formatDate(b.checkOutDate)} ({b.nightsCount || 3} Nights)
+                    {formatDate(b.checkInDate)}, {hotelCheckIn} → {formatDate(b.checkOutDate)}, {hotelCheckOut} ({b.nightsCount} {b.nightsCount === 1 ? 'Night' : 'Nights'})
+                  </Text>
+                </View>
+                <View style={styles.stayRow}>
+                  <Icon name="bed" size={14} color={colors.primaryNavy} />
+                  <Text style={[styles.stayText, { fontWeight: '700', color: colors.primaryNavy }]}>
+                    {roomsCount} {roomsCount === 1 ? 'Room' : 'Rooms'} Booked{b.roomCategory ? ` • ${b.roomCategory}` : ''}
                   </Text>
                 </View>
                 <View style={styles.stayRow}>
@@ -464,13 +499,15 @@ export const AdvanceBookingScreen: React.FC = () => {
 
               <View style={styles.halfRow}>
                 <Input
-                  label="Check-in Date"
+                  label={`Check-in (${hotelCheckIn})`}
+                  placeholder="YYYY-MM-DD"
                   value={checkInDate}
                   onChangeText={setCheckInDate}
                   containerStyle={styles.halfInput}
                 />
                 <Input
-                  label="Check-out Date"
+                  label={`Check-out (${hotelCheckOut})`}
+                  placeholder="YYYY-MM-DD"
                   value={checkOutDate}
                   onChangeText={setCheckOutDate}
                   containerStyle={styles.halfInput}
@@ -481,16 +518,16 @@ export const AdvanceBookingScreen: React.FC = () => {
               {bookingType === 'event' ? (
                 <View style={styles.halfRow}>
                   <Input
-                    label="Total Required Rooms *"
-                    placeholder="20"
+                    label={`Total Rooms Needed * (max ${hotelRoomCount})`}
+                    placeholder="e.g. 70"
                     value={requiredRooms}
                     onChangeText={setRequiredRooms}
                     keyboardType="numeric"
                     containerStyle={styles.halfInput}
                   />
                   <Input
-                    label="Initial Allocated Rooms *"
-                    placeholder="15"
+                    label="Rooms Allocated Now"
+                    placeholder="same as needed"
                     value={allocatedRooms}
                     onChangeText={setAllocatedRooms}
                     keyboardType="numeric"
@@ -500,16 +537,17 @@ export const AdvanceBookingScreen: React.FC = () => {
               ) : (
                 <View style={styles.halfRow}>
                   <Input
-                    label="Number of Rooms"
+                    label={`Number of Rooms * (max ${hotelRoomCount})`}
                     value={totalRoomsCount}
                     onChangeText={setTotalRoomsCount}
                     keyboardType="numeric"
                     containerStyle={styles.halfInput}
                   />
                   <Input
-                    label="Adults / Children"
-                    value={`${adults} Adults, ${children} Children`}
-                    onChangeText={(t) => setAdults(t)}
+                    label="Number of Guests"
+                    value={adults}
+                    onChangeText={setAdults}
+                    keyboardType="numeric"
                     containerStyle={styles.halfInput}
                   />
                 </View>

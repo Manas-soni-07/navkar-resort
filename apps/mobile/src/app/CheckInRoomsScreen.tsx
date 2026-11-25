@@ -30,7 +30,7 @@ import { Input } from '../components/common/Input';
 import { Badge } from '../components/common/Badge';
 import { Icon } from '../components/common/Icon';
 import { Button } from '../components/common/Button';
-import { formatCurrency } from '../utils/formatters';
+import { formatCurrency, floorLabel, formatClock } from '../utils/formatters';
 import { Room, Booking, IdProofType } from '../types/hotel';
 import { apiClient } from '../services/apiClient';
 import { ExportGuestsModal } from '../components/documents/ExportGuestsModal';
@@ -142,6 +142,10 @@ export const CheckInRoomsScreen: React.FC = () => {
   // Status Filter Options
   const statusFilters = ['ALL', 'available', 'occupied', 'cleaning', 'maintenance'];
 
+  // Hotel check-in / check-out times from Hotel Management settings (default 12 PM / 11 AM)
+  const hotelCheckIn = formatClock(selectedHotel.checkInTime, '12:00 PM');
+  const hotelCheckOut = formatClock(selectedHotel.checkOutTime, '11:00 AM');
+
   // Filtered rooms for active hotel
   const hotelRooms = useMemo(() => {
     return rooms.filter((r) => r.hotelId === selectedHotel.id);
@@ -157,7 +161,7 @@ export const CheckInRoomsScreen: React.FC = () => {
       const matchesStatus = roomStatusFilter === 'ALL' || r.status === roomStatusFilter;
 
       return matchesSearch && matchesStatus;
-    });
+    }).sort((a, b) => (a.floor ?? 1) - (b.floor ?? 1) || (parseInt(a.roomNumber, 10) || 0) - (parseInt(b.roomNumber, 10) || 0) || a.roomNumber.localeCompare(b.roomNumber));
   }, [hotelRooms, searchQuery, roomStatusFilter]);
 
   // Filtered arrivals & in-house stays for active hotel
@@ -597,7 +601,7 @@ export const CheckInRoomsScreen: React.FC = () => {
                           {arrival.bookingReference} • {arrival.roomCategory}
                         </Text>
                         <Text style={styles.stayDates}>
-                          Check-In: {arrival.checkInDate}{arrival.checkInTime ? ` (${arrival.checkInTime})` : ''} • Check-Out: {arrival.checkOutDate} ({arrival.nightsCount}N)
+                          Check-In: {arrival.checkInDate}, {hotelCheckIn} • Check-Out: {arrival.checkOutDate}, {hotelCheckOut} ({arrival.nightsCount}N)
                         </Text>
                         <View style={styles.roomTagRow}>
                           <Icon name="bed" size={14} color={arrival.roomNumber ? '#1E40AF' : '#DC2626'} />
@@ -705,7 +709,9 @@ export const CheckInRoomsScreen: React.FC = () => {
               <Text style={styles.cleanHint}>Checkout ➔ Cleaning ➔ Available</Text>
             </View>
 
-            {filteredRooms.map((room) => {
+            {filteredRooms.map((room, idx) => {
+              const newFloor = idx === 0 || (filteredRooms[idx - 1].floor ?? 1) !== (room.floor ?? 1);
+              const floorCount = filteredRooms.filter((r) => (r.floor ?? 1) === (room.floor ?? 1)).length;
               const isAvailable = room.status === 'available';
               const isOccupied = room.status === 'occupied';
               const isCleaning = room.status === 'cleaning';
@@ -720,7 +726,14 @@ export const CheckInRoomsScreen: React.FC = () => {
                 : 'error';
 
               return (
-                <Card key={room.id} padding="lg" variant="elevated" style={styles.roomCard}>
+                <React.Fragment key={room.id}>
+                {newFloor ? (
+                  <View style={styles.floorHeader}>
+                    <Text style={styles.floorHeaderText}>{floorLabel(room.floor)}</Text>
+                    <Text style={styles.floorHeaderCount}>{floorCount} {floorCount === 1 ? 'room' : 'rooms'}</Text>
+                  </View>
+                ) : null}
+                <Card padding="lg" variant="elevated" style={styles.roomCard}>
                   <View style={styles.roomTop}>
                     <View style={styles.roomBadge}>
                       <Text style={styles.roomNum}>{room.roomNumber}</Text>
@@ -731,7 +744,7 @@ export const CheckInRoomsScreen: React.FC = () => {
                         <Badge label={room.status.toUpperCase()} variant={badgeVariant} size="sm" />
                       </View>
                       <Text style={styles.roomPrice}>
-                        {formatCurrency(room.ratePerNight)} / night • Floor {room.floor}
+                        {formatCurrency(room.ratePerNight)} / night • {floorLabel(room.floor)}
                       </Text>
                       {room.currentGuestName && (
                         <Text style={styles.inHouseGuest}>Current Guest: {room.currentGuestName}</Text>
@@ -772,6 +785,7 @@ export const CheckInRoomsScreen: React.FC = () => {
                     )}
                   </View>
                 </Card>
+                </React.Fragment>
               );
             })}
           </View>
@@ -859,13 +873,15 @@ export const CheckInRoomsScreen: React.FC = () => {
               {/* Field 4: Check-in Date & Field 5: Check-out Date */}
               <View style={styles.halfRow}>
                 <Input
-                  label="4. Check-in Date (YYYY-MM-DD) *"
+                  label={`4. Check-in Date (${hotelCheckIn}) *`}
+                  placeholder="YYYY-MM-DD"
                   value={walkInCheckInDate}
                   onChangeText={setWalkInCheckInDate}
                   containerStyle={styles.halfInput}
                 />
                 <Input
-                  label="5. Check-out Date (YYYY-MM-DD) *"
+                  label={`5. Check-out Date (${hotelCheckOut}) *`}
+                  placeholder="YYYY-MM-DD"
                   value={walkInCheckOutDate}
                   onChangeText={setWalkInCheckOutDate}
                   containerStyle={styles.halfInput}
@@ -920,7 +936,7 @@ export const CheckInRoomsScreen: React.FC = () => {
                         Selected Room: <Text style={{ fontWeight: '800' }}>Room {selectedWalkInRoom.roomNumber}</Text> ({selectedWalkInRoom.category})
                       </Text>
                       <Text style={styles.selectedRoomSub}>
-                        Floor {selectedWalkInRoom.floor} • Rate: ₹{selectedWalkInRoom.ratePerNight} / night
+                        {floorLabel(selectedWalkInRoom.floor)} • Rate: ₹{selectedWalkInRoom.ratePerNight} / night
                       </Text>
                     </View>
                   </View>
@@ -1134,7 +1150,7 @@ export const CheckInRoomsScreen: React.FC = () => {
                           Room {r.roomNumber}
                         </Text>
                         <Text style={styles.reassignRoomCat}>{r.category}</Text>
-                        <Text style={styles.reassignRoomRate}>₹{r.ratePerNight}/night • Floor {r.floor}</Text>
+                        <Text style={styles.reassignRoomRate}>₹{r.ratePerNight}/night • {floorLabel(r.floor)}</Text>
                       </TouchableOpacity>
                     );
                   })}
@@ -1600,6 +1616,18 @@ const styles = StyleSheet.create({
   },
   // Fixed height (not only maxHeight) so the form's ScrollView knows its size on the first
   // layout. With only maxHeight, Android could not scroll to the bottom until a re-render.
+  floorHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: spacing.md,
+    marginBottom: spacing.sm,
+    paddingBottom: spacing.xs,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  floorHeaderText: { ...typography.bodySemiBold, color: colors.primaryNavy },
+  floorHeaderCount: { ...typography.caption, color: colors.textSecondary },
   walkInCard: { height: '92%' },
   walkInScroll: { flex: 1 },
   walkInScrollContent: { paddingBottom: spacing.xl },

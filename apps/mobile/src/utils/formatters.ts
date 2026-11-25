@@ -88,3 +88,23 @@ export const formatDate = (dateStr: string): string => {
     return dateStr;
   }
 };
+
+/** 0 -> 'Ground Floor', 1 -> 'First Floor', 2 -> 'Second Floor', n -> 'Floor n' */
+export const floorLabel = (floor?: number | null): string => {
+  const f = Number(floor ?? 1);
+  return ['Ground Floor', 'First Floor', 'Second Floor', 'Third Floor', 'Fourth Floor'][f] || `Floor ${f}`;
+};
+
+/** '12:00' / '12:00 PM' / '14:00' -> '12:00 PM' / '2:00 PM' (hotel check-in/check-out times). */
+export const formatClock = (t?: string | null, fallback = ''): string => {
+  if (!t) return fallback;
+  const m = String(t).trim().match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
+  if (!m) return String(t);
+  let h = Number(m[1]);
+  const min = m[2] || '00';
+  const ap = m[3]?.toUpperCase();
+  if (ap) return `${h}:${min} ${ap}`;
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  h = h % 12 || 12;
+  return `${h}:${min} ${suffix}`;
+};

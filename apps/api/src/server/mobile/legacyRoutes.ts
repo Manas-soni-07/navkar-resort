@@ -267,7 +267,7 @@ router.get('/rooms', async (req, res) => {
         id: r.id,
         hotelId: r.hotelId,
         roomNumber: r.roomNumber,
-        floor: r.floor || 1,
+        floor: r.floor ?? 1,
         category: r.category || (r.type === 'DELUXE' ? 'Deluxe Room' : 'Standard Room'),
         ratePerNight: parseFloat(r.ratePerNight || r.basePricePerNight || 2500),
         status: frontendStatus,
@@ -380,8 +380,13 @@ router.get('/bookings', async (req, res) => {
         checkInDate: checkInFormatted,
         checkInTime: checkInTimeFormatted,
         checkOutDate: checkOutFormatted,
-        nightsCount: b.nightsCount || 1,
+        // Nights from the dates (the nightsCount column is never filled and defaults to 1).
+        nightsCount:
+          Math.max(1, Math.round((Date.parse(checkOutFormatted) - Date.parse(checkInFormatted)) / 86400000) || 0) ||
+          b.nightsCount ||
+          1,
         numberOfGuests: b.totalGuests || 1,
+        totalRooms: Number(b.totalRooms) || Number(b.allocatedRooms) || 1,
         status: frontendStatus,
         totalAmount: parseFloat(b.totalAmount || 0),
         depositPaid: parseFloat(b.depositPaid || b.advanceAmount || 0),

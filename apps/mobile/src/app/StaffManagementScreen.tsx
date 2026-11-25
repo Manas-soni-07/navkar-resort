@@ -34,7 +34,23 @@ import { apiClient } from '../services/apiClient';
 
 export const StaffManagementScreen: React.FC = () => {
   const { goBack } = useNavigation();
-  const { hotels } = useHotel();
+  const { hotels, currentUser } = useHotel();
+  const isAdmin = currentUser?.role === 'ADMIN';
+  // Advances still to be deducted from salary, per staff member (advances are admin-only).
+  const [pendingAdv, setPendingAdv] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (!isAdmin) return;
+    apiClient
+      .getSalaryAdvances()
+      .then((list: any[]) => {
+        const m: Record<string, number> = {};
+        list.forEach((a) => {
+          if (!a.isDeducted) m[a.staffId] = (m[a.staffId] || 0) + (Number(a.amount) || 0);
+        });
+        setPendingAdv(m);
+      })
+      .catch(() => setPendingAdv({}));
+  }, [isAdmin]);
 
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -134,8 +150,6 @@ export const StaffManagementScreen: React.FC = () => {
   };
 
   const getHotelName = (hId: string) => {
-    if (hId === 'h-villa') return 'THE VILLA';
-    if (hId === 'h-navkar') return 'NAVKAR PALACE & RESORT';
     return hotels.find((h) => h.id === hId)?.name || 'Property';
   };
 
@@ -168,23 +182,17 @@ export const StaffManagementScreen: React.FC = () => {
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.filterChip, selectedFilterHotel === 'h-villa' && styles.filterChipActive]}
-            onPress={() => setSelectedFilterHotel('h-villa')}
-          >
-            <Text style={[styles.filterChipText, selectedFilterHotel === 'h-villa' && styles.filterChipTextActive]}>
-              The Villa
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.filterChip, selectedFilterHotel === 'h-navkar' && styles.filterChipActive]}
-            onPress={() => setSelectedFilterHotel('h-navkar')}
-          >
-            <Text style={[styles.filterChipText, selectedFilterHotel === 'h-navkar' && styles.filterChipTextActive]}>
-              Navkar Palace
-            </Text>
-          </TouchableOpacity>
+          {hotels.map((h) => (
+            <TouchableOpacity
+              key={h.id}
+              style={[styles.filterChip, selectedFilterHotel === h.id && styles.filterChipActive]}
+              onPress={() => setSelectedFilterHotel(h.id)}
+            >
+              <Text style={[styles.filterChipText, selectedFilterHotel === h.id && styles.filterChipTextActive]}>
+                {h.name}
+              </Text>
+            </TouchableOpacity>
+          ))}
         </View>
 
         {/* Staff Cards List */}
@@ -226,6 +234,20 @@ export const StaffManagementScreen: React.FC = () => {
                   <Text style={styles.infoLabel}>Monthly Salary:</Text>
                   <Text style={styles.salaryText}>{formatCurrency(staff.monthlySalary || 0)} / month</Text>
                 </View>
+                {pendingAdv[staff.id] ? (
+                  <>
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoLabel}>Advance to Deduct:</Text>
+                      <Text style={[styles.infoValue, { color: colors.error }]}>− {formatCurrency(pendingAdv[staff.id])}</Text>
+                    </View>
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoLabel}>Salary Payable:</Text>
+                      <Text style={[styles.infoValue, { color: colors.success, fontWeight: '700' }]}>
+                        {formatCurrency((staff.monthlySalary || 0) - pendingAdv[staff.id])}
+                      </Text>
+                    </View>
+                  </>
+                ) : null}
                 <View style={styles.infoRow}>
                   <Text style={styles.infoLabel}>Mobile:</Text>
                   <Text style={styles.infoValue}>{staff.phone}</Text>
@@ -308,39 +330,15 @@ export const StaffManagementScreen: React.FC = () => {
               {/* Hotel Assignment */}
               <Text style={styles.formSectionLabel}>Assign to Hotel *</Text>
               <View style={styles.hotelSelectRow}>
-                <TouchableOpacity
-                  style={[
-                    styles.hotelOptBtn,
-                    targetHotelId === 'h-villa' && styles.hotelOptBtnActive,
-                  ]}
-                  onPress={() => setTargetHotelId('h-villa')}
-                >
-                  <Text
-                    style={[
-                      styles.hotelOptText,
-                      targetHotelId === 'h-villa' && styles.hotelOptTextActive,
-                    ]}
+                {hotels.map((h) => (
+                  <TouchableOpacity
+                    key={h.id}
+                    style={[styles.hotelOptBtn, targetHotelId === h.id && styles.hotelOptBtnActive]}
+                    onPress={() => setTargetHotelId(h.id)}
                   >
-                    THE VILLA
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.hotelOptBtn,
-                    targetHotelId === 'h-navkar' && styles.hotelOptBtnActive,
-                  ]}
-                  onPress={() => setTargetHotelId('h-navkar')}
-                >
-                  <Text
-                    style={[
-                      styles.hotelOptText,
-                      targetHotelId === 'h-navkar' && styles.hotelOptTextActive,
-                    ]}
-                  >
-                    NAVKAR PALACE
-                  </Text>
-                </TouchableOpacity>
+                    <Text style={[styles.hotelOptText, targetHotelId === h.id && styles.hotelOptTextActive]}>{h.name}</Text>
+                  </TouchableOpacity>
+                ))}
               </View>
 
               <Button

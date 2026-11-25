@@ -45,9 +45,9 @@ export const ManagerDashboardScreen: React.FC = () => {
   // Enforce single-hotel data isolation
   const hotelId = currentUser?.hotelId || selectedHotelId || 'h-villa';
   const assignedHotelName =
-    currentUser?.assignedHotel?.name || selectedHotel?.name || (hotelId === 'h-villa' ? 'THE VILLA' : 'NAVKAR PALACE & RESORT');
+    selectedHotel?.name || currentUser?.assignedHotel?.name || 'Your Hotel';
   const assignedHotelCode =
-    currentUser?.assignedHotel?.code || selectedHotel?.code || (hotelId === 'h-villa' ? 'TV-01' : 'NPR-02');
+    selectedHotel?.code || currentUser?.assignedHotel?.code || '';
 
   const [activeBottomTab, setActiveBottomTab] = useState<'checkins' | 'checkouts' | 'recent'>('checkins');
 
@@ -257,7 +257,7 @@ export const ManagerDashboardScreen: React.FC = () => {
                   value={kpis.totalRooms.toString()}
                   icon="grid"
                   accentColor={colors.primaryNavy}
-                  subtitle={hotelId === 'h-navkar' ? '70 Active Rooms' : '15 Active Rooms'}
+                  subtitle={`${rooms.filter((r) => r.hotelId === hotelId).length || selectedHotel?.totalRooms || 0} Active Rooms`}
                   onPress={() => navigate('rooms')}
                 />
               </View>

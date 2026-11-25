@@ -404,13 +404,11 @@ export const HotelsManagementScreen: React.FC = () => {
                   containerStyle={styles.halfInput}
                 />
               </View>
-              <Input
-                label="Total Rooms *"
-                placeholder="20"
-                value={totalRooms}
-                onChangeText={setTotalRooms}
-                keyboardType="numeric"
-              />
+              {editingHotel ? (
+                <Text style={styles.roomsNote}>
+                  Total rooms: {editingHotel.totalRooms}. This is counted from the rooms in Room Management, so add or remove rooms there.
+                </Text>
+              ) : null}
 
               <View style={styles.statusToggleRow}>
                 <Text style={styles.statusToggleLabel}>Hotel Status</Text>
@@ -466,6 +464,14 @@ export const HotelsManagementScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  roomsNote: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    backgroundColor: colors.surfaceSubtle,
+    borderRadius: borderRadius.sm,
+    padding: spacing.sm,
+    marginBottom: spacing.md,
+  },
   safeArea: {
     flex: 1,
     backgroundColor: '#F8FAFC',

@@ -122,6 +122,7 @@ export interface Booking {
   createdAt: string;
   bookingType?: 'normal' | 'event';
   eventName?: string;
+  totalRooms?: number;
   requiredRooms?: number;
   allocatedRooms?: number;
   remainingRooms?: number;

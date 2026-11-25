@@ -260,12 +260,13 @@ export const AdminDashboardScreen: React.FC = () => {
     },
   ];
 
+  // Labels come from the saved hotel settings (Hotel Management), never typed-in values.
+  const hotelLabel = (h: { name: string; city?: string; location?: string; totalRooms: number }) =>
+    `${h.name} (${(h.city || h.location || '').trim() || 'India'} • ${h.totalRooms} Rooms)`;
+  const allRoomsCount = hotels.reduce((sum, h) => sum + (h.totalRooms || 0), 0);
+  const currentHotel = hotels.find((h) => h.id === filterHotelId);
   const currentHotelLabel =
-    filterHotelId === 'all'
-      ? 'All Hotels (Consolidated View)'
-      : filterHotelId === 'h-villa'
-      ? 'THE VILLA (Jaipur - 15 Rooms)'
-      : 'NAVKAR PALACE HOTEL & RESORT (Udaipur - 70 Rooms)';
+    filterHotelId === 'all' || !currentHotel ? 'All Hotels (Consolidated View)' : hotelLabel(currentHotel);
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -281,11 +282,7 @@ export const AdminDashboardScreen: React.FC = () => {
           >
             <Icon name="filter" size={14} color={colors.primaryNavy} />
             <Text style={styles.pickerTriggerText} numberOfLines={1}>
-              {filterHotelId === 'all'
-                ? 'All Hotels'
-                : filterHotelId === 'h-villa'
-                ? 'The Villa (15)'
-                : 'Navkar Palace (70)'}
+              {currentHotel ? `${currentHotel.name} (${currentHotel.totalRooms})` : 'All Hotels'}
             </Text>
             <Icon name="chevron-down" size={14} color={colors.primaryNavy} />
           </TouchableOpacity>
@@ -302,29 +299,22 @@ export const AdminDashboardScreen: React.FC = () => {
           >
             <Icon name="globe" size={16} color={filterHotelId === 'all' ? colors.primaryNavy : colors.textSecondary} />
             <Text style={[styles.dropdownText, filterHotelId === 'all' && styles.dropdownTextSelected]}>
-              All Hotels (Consolidated View • 85 Total Rooms)
+              All Hotels (Consolidated View • {allRoomsCount} Total Rooms)
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.dropdownItem, filterHotelId === 'h-navkar' && styles.dropdownItemSelected]}
-            onPress={() => handleSelectHotelFilter('h-navkar')}
-          >
-            <Icon name="hotel" size={16} color={filterHotelId === 'h-navkar' ? colors.primaryNavy : colors.textSecondary} />
-            <Text style={[styles.dropdownText, filterHotelId === 'h-navkar' && styles.dropdownTextSelected]}>
-              Navkar Palace Hotel & Resort (Udaipur • Exactly 70 Rooms)
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.dropdownItem, filterHotelId === 'h-villa' && styles.dropdownItemSelected]}
-            onPress={() => handleSelectHotelFilter('h-villa')}
-          >
-            <Icon name="hotel" size={16} color={filterHotelId === 'h-villa' ? colors.primaryNavy : colors.textSecondary} />
-            <Text style={[styles.dropdownText, filterHotelId === 'h-villa' && styles.dropdownTextSelected]}>
-              The Villa (Civil Lines, Jaipur • Exactly 15 Rooms)
-            </Text>
-          </TouchableOpacity>
+          {hotels.map((h) => (
+            <TouchableOpacity
+              key={h.id}
+              style={[styles.dropdownItem, filterHotelId === h.id && styles.dropdownItemSelected]}
+              onPress={() => handleSelectHotelFilter(h.id)}
+            >
+              <Icon name="hotel" size={16} color={filterHotelId === h.id ? colors.primaryNavy : colors.textSecondary} />
+              <Text style={[styles.dropdownText, filterHotelId === h.id && styles.dropdownTextSelected]}>
+                {hotelLabel(h)}
+              </Text>
+            </TouchableOpacity>
+          ))}
         </View>
       )}
 
@@ -339,7 +329,7 @@ export const AdminDashboardScreen: React.FC = () => {
             <Text style={styles.bannerScope}>{currentHotelLabel}</Text>
           </View>
           <Badge
-            label={filterHotelId === 'all' ? '85 ROOMS' : filterHotelId === 'h-navkar' ? '70 ROOMS' : '15 ROOMS'}
+            label={`${currentHotel ? currentHotel.totalRooms : allRoomsCount} ROOMS`}
             variant="primary"
             size="sm"
           />
@@ -361,7 +351,7 @@ export const AdminDashboardScreen: React.FC = () => {
               <Badge label="COMPLETE DATA" variant="success" size="sm" />
             </View>
             <Text style={styles.exportSubtitle}>
-              Export all existing check-ins, reservations & KYC records for {filterHotelId === 'h-villa' ? 'The Villa' : filterHotelId === 'h-navkar' ? 'Navkar Palace' : 'current property'} into Excel (.xlsx).
+              Export all existing check-ins, reservations & KYC records for {currentHotel ? currentHotel.name : 'any hotel'} into Excel (.xlsx).
             </Text>
           </View>
           <TouchableOpacity
@@ -405,7 +395,7 @@ export const AdminDashboardScreen: React.FC = () => {
                   value={metrics.totalRooms.toString()}
                   icon="grid"
                   accentColor="#0284C7"
-                  subtitle={filterHotelId === 'h-navkar' ? '70 Active Rooms' : filterHotelId === 'h-villa' ? '15 Active Rooms' : '85 Active Rooms'}
+                  subtitle={`${currentHotel ? currentHotel.totalRooms : allRoomsCount} Active Rooms`}
                   onPress={() => navigate('rooms')}
                 />
               </View>
@@ -510,7 +500,7 @@ export const AdminDashboardScreen: React.FC = () => {
           <View style={[styles.calendarCol, isDesktop && styles.calendarDesktopCol]}>
             <DashboardCalendar
               hotelId={filterHotelId}
-              hotelName={filterHotelId === 'all' ? 'All Managed Hotels' : filterHotelId === 'h-villa' ? 'The Villa' : 'Navkar Palace'}
+              hotelName={currentHotel ? currentHotel.name : 'All Managed Hotels'}
               bookings={targetBookings}
               rooms={targetRooms}
               onSelectBooking={(b) => navigate('checkin-rooms')}

@@ -187,7 +187,7 @@ export const DailySummaryScreen: React.FC = () => {
   const handleShareReport = async () => {
     const propertyLabel =
       selectedHotelId === 'all'
-        ? 'All Properties (THE VILLA + NAVKAR PALACE & RESORT)'
+        ? `All Properties (${hotels.map((h) => h.name).join(' + ')})`
         : hotels.find((h) => h.id === selectedHotelId)?.name || 'Guest Book Property';
 
     const reportText = `==============================

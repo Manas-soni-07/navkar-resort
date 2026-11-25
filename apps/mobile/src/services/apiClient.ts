@@ -457,6 +457,25 @@ export class ApiClient {
     });
   }
 
+  /** Add rooms to an event / group booking (saved on the server). */
+  public async allocateEventRooms(
+    bookingId: string,
+    extraRooms: number
+  ): Promise<{ success: boolean; requiredRooms: number; allocatedRooms: number; remainingRooms: number }> {
+    return this.request(`/bookings/${bookingId}/allocate`, {
+      method: "PATCH",
+      body: JSON.stringify({ extraRooms }),
+    });
+  }
+
+  /** Attach an old advance (saved without a staff member) to the right employee. */
+  public async linkSalaryAdvance(advanceId: string, staffId: string): Promise<{ success: boolean }> {
+    return this.request(`/salary-advances/${advanceId}/link`, {
+      method: "PATCH",
+      body: JSON.stringify({ staffId }),
+    });
+  }
+
   public async cancelBooking(bookingId: string): Promise<{ success: boolean }> {
     return this.request(`/bookings/${bookingId}/cancel`, {
       method: 'PATCH',

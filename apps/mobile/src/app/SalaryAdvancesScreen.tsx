@@ -28,7 +28,8 @@ import { Badge } from '../components/common/Badge';
 import { Icon } from '../components/common/Icon';
 import { Input } from '../components/common/Input';
 import { Button } from '../components/common/Button';
-import { StaffAdvance } from '../types/hotel';
+import { StaffAdvance, StaffMember } from '../types/hotel';
+import { istToday } from '../components/common/MiniCalendarModal';
 import { formatCurrency } from '../utils/formatters';
 import { apiClient } from '../services/apiClient';
 
@@ -41,7 +42,31 @@ export const SalaryAdvancesScreen: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [modalVisible, setModalVisible] = useState(false);
-  const [filterHotel, setFilterHotel] = useState<'all' | 'h-villa' | 'h-navkar'>('all');
+  const [filterHotel, setFilterHotel] = useState<string>('all');
+
+  // Staff (all hotels) so every advance can show the employee's salary and what is left to pay.
+  const [staffList, setStaffList] = useState<StaffMember[]>([]);
+  const [selectedStaffId, setSelectedStaffId] = useState('');
+  const [linkTarget, setLinkTarget] = useState<StaffAdvance | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    apiClient
+      .getStaff('all')
+      .then(setStaffList)
+      .catch(() => setStaffList([]));
+  }, []);
+
+  const staffById = useMemo(() => new Map(staffList.map((m) => [m.id, m])), [staffList]);
+  /** Advances not yet deducted, per staff member. */
+  const pendingByStaff = useMemo(() => {
+    const m = new Map<string, number>();
+    advances.forEach((a) => {
+      if (!a.isDeducted && staffById.has(a.staffId)) m.set(a.staffId, (m.get(a.staffId) || 0) + a.amount);
+    });
+    return m;
+  }, [advances, staffById]);
+  const hotelName = (id: string) => hotels.find((h) => h.id === id)?.name || id;
 
   // Form states
   const [staffName, setStaffName] = useState('');
@@ -49,7 +74,7 @@ export const SalaryAdvancesScreen: React.FC = () => {
   const [amount, setAmount] = useState('2000');
   const [reason, setReason] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'UPI' | 'Bank Transfer'>('Cash');
-  const [advanceDate, setAdvanceDate] = useState(new Date().toISOString().split('T')[0]);
+  const [advanceDate, setAdvanceDate] = useState(istToday());
 
   const fetchAdvances = useCallback(async () => {
     setLoading(true);
@@ -79,30 +104,65 @@ export const SalaryAdvancesScreen: React.FC = () => {
       .reduce((sum, a) => sum + a.amount, 0);
   }, [filteredAdvances]);
 
+  const selectedStaff = staffById.get(selectedStaffId);
+  const formAmount = parseFloat(amount) || 0;
+  const formSalary = selectedStaff?.monthlySalary || 0;
+  const formPending = selectedStaff ? pendingByStaff.get(selectedStaff.id) || 0 : 0;
+  const formPayable = formSalary - formPending - formAmount;
+
   const handleCreateAdvance = async () => {
-    if (!staffName.trim() || !amount.trim()) {
-      Alert.alert('Required Fields', 'Please enter staff name and advance amount');
+    if (!selectedStaff) {
+      Alert.alert('Choose Staff', 'Tap the staff member who is taking the advance.');
       return;
     }
+    if (formAmount <= 0) {
+      Alert.alert('Required Field', 'Enter the advance amount.');
+      return;
+    }
+    const save = async () => {
+      setSaving(true);
+      try {
+        await apiClient.createSalaryAdvance({
+          staffId: selectedStaff.id,
+          hotelId: selectedStaff.hotelId,
+          advanceDate,
+          amount: formAmount,
+          reason: reason || 'Salary advance',
+          paymentMethod,
+        });
+        setModalVisible(false);
+        await fetchAdvances();
+        Alert.alert(
+          'Advance Recorded',
+          `${selectedStaff.fullName}: ${formatCurrency(formAmount)} will be deducted from this month's salary.\n\nMonthly salary: ${formatCurrency(formSalary)}\nTotal advances to deduct: ${formatCurrency(formPending + formAmount)}\nSalary payable after deduction: ${formatCurrency(formPayable)}`
+        );
+      } catch (err: any) {
+        Alert.alert('Save Error', err.message || 'Failed to record salary advance');
+      } finally {
+        setSaving(false);
+      }
+    };
+    if (formPayable < 0) {
+      Alert.alert(
+        'Advance Exceeds Salary',
+        `Total advances (${formatCurrency(formPending + formAmount)}) are more than the monthly salary (${formatCurrency(formSalary)}). Record it anyway?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Record Anyway', onPress: save },
+        ]
+      );
+      return;
+    }
+    save();
+  };
 
-    const amt = parseFloat(amount) || 0;
-    const hotelName = targetHotelId === 'h-villa' ? 'THE VILLA' : 'NAVKAR PALACE';
-
+  const handleLink = async (adv: StaffAdvance, staff: StaffMember) => {
     try {
-      await apiClient.createSalaryAdvance({
-        hotelId: targetHotelId,
-        staffName,
-        staffRole: `Staff Member (${hotelName})`,
-        advanceDate,
-        amount: amt,
-        reason: reason || 'Salary advance',
-        paymentMethod,
-      });
-      Alert.alert('Success', 'Salary advance logged in database');
-      setModalVisible(false);
+      await apiClient.linkSalaryAdvance(adv.id, staff.id);
+      setLinkTarget(null);
       await fetchAdvances();
     } catch (err: any) {
-      Alert.alert('Save Error', err.message || 'Failed to record salary advance');
+      Alert.alert('Not Linked', err.message || 'Could not link this advance.');
     }
   };
 
@@ -131,8 +191,11 @@ export const SalaryAdvancesScreen: React.FC = () => {
             variant="primary"
             onPress={() => {
               setStaffName('');
-              setAmount('2000');
+              setSelectedStaffId('');
+              setTargetHotelId(filterHotel !== 'all' ? filterHotel : hotels[0]?.id || 'h-villa');
+              setAmount('');
               setReason('');
+              setAdvanceDate(istToday());
               setModalVisible(true);
             }}
           />
@@ -162,22 +225,15 @@ export const SalaryAdvancesScreen: React.FC = () => {
               All Hotels
             </Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.chip, filterHotel === 'h-villa' && styles.chipActive]}
-            onPress={() => setFilterHotel('h-villa')}
-          >
-            <Text style={[styles.chipText, filterHotel === 'h-villa' && styles.chipTextActive]}>
-              The Villa
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.chip, filterHotel === 'h-navkar' && styles.chipActive]}
-            onPress={() => setFilterHotel('h-navkar')}
-          >
-            <Text style={[styles.chipText, filterHotel === 'h-navkar' && styles.chipTextActive]}>
-              Navkar Palace
-            </Text>
-          </TouchableOpacity>
+          {hotels.map((h) => (
+            <TouchableOpacity
+              key={h.id}
+              style={[styles.chip, filterHotel === h.id && styles.chipActive]}
+              onPress={() => setFilterHotel(h.id)}
+            >
+              <Text style={[styles.chipText, filterHotel === h.id && styles.chipTextActive]}>{h.name}</Text>
+            </TouchableOpacity>
+          ))}
         </View>
 
         {/* Advances List */}
@@ -199,12 +255,18 @@ export const SalaryAdvancesScreen: React.FC = () => {
             <Text style={styles.emptyText}>No salary advances found in database for this selection.</Text>
           </View>
         ) : (
-          filteredAdvances.map((adv) => (
+          filteredAdvances.map((adv) => {
+            const member = staffById.get(adv.staffId);
+            const salary = member?.monthlySalary || 0;
+            const pending = member ? pendingByStaff.get(member.id) || 0 : 0;
+            return (
             <Card key={adv.id} padding="lg" variant="elevated" style={styles.advCard}>
               <View style={styles.cardHeader}>
                 <View style={styles.staffBlock}>
-                  <Text style={styles.staffName}>{adv.staffName}</Text>
-                  <Text style={styles.roleSub}>{adv.staffRole}</Text>
+                  <Text style={styles.staffName}>{member?.fullName || adv.staffName}</Text>
+                  <Text style={styles.roleSub}>
+                    {member?.role || adv.staffRole} • {hotelName(adv.hotelId)}
+                  </Text>
                 </View>
                 <Badge
                   label={adv.isDeducted ? 'DEDUCTED' : 'PENDING'}
@@ -214,10 +276,49 @@ export const SalaryAdvancesScreen: React.FC = () => {
               </View>
 
               <View style={styles.infoBox}>
-                <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>Advance Amount:</Text>
-                  <Text style={styles.amountText}>{formatCurrency(adv.amount)}</Text>
-                </View>
+                {member ? (
+                  <View style={styles.salaryBox}>
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoLabel}>Monthly Salary:</Text>
+                      <Text style={styles.infoValStrong}>{formatCurrency(salary)}</Text>
+                    </View>
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoLabel}>This Advance:</Text>
+                      <Text style={styles.amountText}>− {formatCurrency(adv.amount)}</Text>
+                    </View>
+                    {adv.isDeducted ? (
+                      <Text style={styles.salaryNote}>Already deducted ({adv.deductedMonth}).</Text>
+                    ) : (
+                      <>
+                        {pending !== adv.amount ? (
+                          <View style={styles.infoRow}>
+                            <Text style={styles.infoLabel}>All Pending Advances:</Text>
+                            <Text style={styles.amountText}>− {formatCurrency(pending)}</Text>
+                          </View>
+                        ) : null}
+                        <View style={[styles.infoRow, styles.payableRow]}>
+                          <Text style={styles.payableLabel}>Salary Payable After Deduction:</Text>
+                          <Text style={[styles.payableVal, salary - pending < 0 && { color: colors.error }]}>
+                            {formatCurrency(salary - pending)}
+                          </Text>
+                        </View>
+                      </>
+                    )}
+                  </View>
+                ) : (
+                  <>
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoLabel}>Advance Amount:</Text>
+                      <Text style={styles.amountText}>{formatCurrency(adv.amount)}</Text>
+                    </View>
+                    <View style={styles.unlinkedBox}>
+                      <Icon name="alert-triangle" size={14} color={colors.warning} />
+                      <Text style={styles.unlinkedText}>
+                        Not linked to a staff member, so payroll cannot deduct it. Tap "Link to Staff".
+                      </Text>
+                    </View>
+                  </>
+                )}
                 <View style={styles.infoRow}>
                   <Text style={styles.infoLabel}>Disbursement Date:</Text>
                   <Text style={styles.infoVal}>{adv.advanceDate}</Text>
@@ -239,6 +340,12 @@ export const SalaryAdvancesScreen: React.FC = () => {
               </View>
 
               <View style={styles.cardActions}>
+                {!member ? (
+                  <TouchableOpacity style={[styles.toggleBtn, styles.linkBtn]} onPress={() => setLinkTarget(adv)}>
+                    <Icon name="user-check" size={14} color={colors.accentBlue} />
+                    <Text style={[styles.toggleBtnText, { color: colors.accentBlue }]}>Link to Staff</Text>
+                  </TouchableOpacity>
+                ) : null}
                 <TouchableOpacity
                   style={[
                     styles.toggleBtn,
@@ -262,9 +369,45 @@ export const SalaryAdvancesScreen: React.FC = () => {
                 </TouchableOpacity>
               </View>
             </Card>
-          ))
+            );
+          })
         )}
       </ScrollView>
+
+      {/* Link an old advance to a staff member */}
+      <Modal visible={!!linkTarget} transparent animationType="fade" onRequestClose={() => setLinkTarget(null)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Link advance to staff</Text>
+              <TouchableOpacity onPress={() => setLinkTarget(null)}>
+                <Icon name="x" size={22} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.roleSub}>
+              {linkTarget ? `"${linkTarget.staffName}" • ${formatCurrency(linkTarget.amount)} • ${hotelName(linkTarget.hotelId)}` : ''}
+            </Text>
+            <ScrollView style={{ maxHeight: 360, marginTop: spacing.md }}>
+              {staffList
+                .filter((m) => linkTarget && m.hotelId === linkTarget.hotelId)
+                .map((m) => (
+                  <TouchableOpacity key={m.id} style={styles.staffPickRow} onPress={() => linkTarget && handleLink(linkTarget, m)}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.staffPickName}>{m.fullName}</Text>
+                      <Text style={styles.staffPickMeta}>
+                        {m.role} • {formatCurrency(m.monthlySalary || 0)}/month
+                      </Text>
+                    </View>
+                    <Icon name="chevron-right" size={18} color={colors.textMuted} />
+                  </TouchableOpacity>
+                ))}
+              {linkTarget && staffList.filter((m) => m.hotelId === linkTarget.hotelId).length === 0 ? (
+                <Text style={styles.emptyText}>No staff in this hotel yet. Add them in Staff Management first.</Text>
+              ) : null}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
 
       {/* New Advance Modal */}
       <Modal
@@ -286,12 +429,41 @@ export const SalaryAdvancesScreen: React.FC = () => {
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-              <Input
-                label="Staff Member Full Name *"
-                placeholder="e.g. Manoj Kumar"
-                value={staffName}
-                onChangeText={setStaffName}
-              />
+              <Text style={styles.formSectionLabel}>Hotel *</Text>
+              <View style={styles.hotelSelectRow}>
+                {hotels.map((h) => (
+                  <TouchableOpacity
+                    key={h.id}
+                    style={[styles.hotelOptBtn, targetHotelId === h.id && styles.hotelOptBtnActive]}
+                    onPress={() => {
+                      setTargetHotelId(h.id);
+                      setSelectedStaffId('');
+                    }}
+                  >
+                    <Text style={[styles.hotelOptText, targetHotelId === h.id && styles.hotelOptTextActive]}>{h.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <Text style={styles.formSectionLabel}>Staff Member *</Text>
+              <View style={styles.staffChipWrap}>
+                {staffList
+                  .filter((m) => m.hotelId === targetHotelId)
+                  .map((m) => (
+                    <TouchableOpacity
+                      key={m.id}
+                      style={[styles.staffChip, selectedStaffId === m.id && styles.staffChipActive]}
+                      onPress={() => setSelectedStaffId(m.id)}
+                    >
+                      <Text style={[styles.staffChipText, selectedStaffId === m.id && styles.staffChipTextActive]}>
+                        {m.fullName}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                {staffList.filter((m) => m.hotelId === targetHotelId).length === 0 ? (
+                  <Text style={styles.emptyText}>No staff in this hotel. Add them in Staff Management first.</Text>
+                ) : null}
+              </View>
               <Input
                 label="Advance Amount (₹ INR) *"
                 placeholder="2000"
@@ -312,33 +484,30 @@ export const SalaryAdvancesScreen: React.FC = () => {
                 onChangeText={setReason}
               />
 
-              {/* Hotel Assignment */}
-              <Text style={styles.formSectionLabel}>Hotel Property *</Text>
-              <View style={styles.hotelSelectRow}>
-                <TouchableOpacity
-                  style={[
-                    styles.hotelOptBtn,
-                    targetHotelId === 'h-villa' && styles.hotelOptBtnActive,
-                  ]}
-                  onPress={() => setTargetHotelId('h-villa')}
-                >
-                  <Text style={[styles.hotelOptText, targetHotelId === 'h-villa' && styles.hotelOptTextActive]}>
-                    THE VILLA
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.hotelOptBtn,
-                    targetHotelId === 'h-navkar' && styles.hotelOptBtnActive,
-                  ]}
-                  onPress={() => setTargetHotelId('h-navkar')}
-                >
-                  <Text style={[styles.hotelOptText, targetHotelId === 'h-navkar' && styles.hotelOptTextActive]}>
-                    NAVKAR PALACE
-                  </Text>
-                </TouchableOpacity>
-              </View>
+              {selectedStaff ? (
+                <View style={styles.salaryBox}>
+                  <View style={styles.infoRow}>
+                    <Text style={styles.infoLabel}>Monthly Salary:</Text>
+                    <Text style={styles.infoValStrong}>{formatCurrency(formSalary)}</Text>
+                  </View>
+                  {formPending > 0 ? (
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoLabel}>Earlier Advances (not deducted):</Text>
+                      <Text style={styles.amountText}>− {formatCurrency(formPending)}</Text>
+                    </View>
+                  ) : null}
+                  <View style={styles.infoRow}>
+                    <Text style={styles.infoLabel}>This Advance:</Text>
+                    <Text style={styles.amountText}>− {formatCurrency(formAmount)}</Text>
+                  </View>
+                  <View style={[styles.infoRow, styles.payableRow]}>
+                    <Text style={styles.payableLabel}>Salary Payable This Month:</Text>
+                    <Text style={[styles.payableVal, formPayable < 0 && { color: colors.error }]}>
+                      {formatCurrency(formPayable)}
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
 
               {/* Payment Method Selector */}
               <Text style={styles.formSectionLabel}>Disbursement Payment Mode *</Text>
@@ -367,6 +536,8 @@ export const SalaryAdvancesScreen: React.FC = () => {
               <Button
                 title="Record & Disburse Advance"
                 onPress={handleCreateAdvance}
+                loading={saving}
+                disabled={saving}
                 variant="primary"
                 size="lg"
                 style={styles.modalSaveBtn}
@@ -380,6 +551,48 @@ export const SalaryAdvancesScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  salaryBox: {
+    backgroundColor: colors.surfaceSubtle,
+    borderRadius: borderRadius.md,
+    padding: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  infoValStrong: { ...typography.bodySemiBold, color: colors.textPrimary },
+  payableRow: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.xs, marginTop: spacing.xs },
+  payableLabel: { ...typography.captionBold, color: colors.textPrimary, flex: 1 },
+  payableVal: { ...typography.bodySemiBold, color: colors.success },
+  salaryNote: { ...typography.caption, color: colors.success, marginTop: 2 },
+  unlinkedBox: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+    backgroundColor: colors.warningLight,
+    borderRadius: borderRadius.sm,
+    padding: spacing.sm,
+    marginTop: spacing.xs,
+  },
+  unlinkedText: { ...typography.caption, color: colors.warning, flex: 1 },
+  linkBtn: { borderColor: colors.infoBorder, backgroundColor: colors.infoLight, marginRight: spacing.sm },
+  staffPickRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderLight,
+  },
+  staffPickName: { ...typography.bodySemiBold, color: colors.textPrimary },
+  staffPickMeta: { ...typography.caption, color: colors.textSecondary },
+  staffChipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginBottom: spacing.md },
+  staffChip: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 3,
+    borderRadius: borderRadius.full,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceSubtle,
+  },
+  staffChipActive: { backgroundColor: colors.primaryNavy, borderColor: colors.primaryNavy },
+  staffChipText: { ...typography.captionMedium, color: colors.textSecondary },
+  staffChipTextActive: { color: colors.textInverse },
   safeArea: {
     flex: 1,
     backgroundColor: '#F8FAFC',
