@@ -31,16 +31,17 @@ async function compressImage(uri: string): Promise<PickedFile> {
   return { uri: out.uri, mimeType: 'image/jpeg', fileName: `photo-${Date.now()}.jpg` };
 }
 
-export async function takePhoto(): Promise<PickedFile | null> {
-  const perm = await ImagePicker.requestCameraPermissionsAsync();
-  if (!perm.granted) throw new Error('Camera permission is required to photograph the document.');
-  const res = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1 });
-  if (res.canceled || !res.assets?.length) return null;
-  return compressImage(res.assets[0].uri);
+/**
+ * Prepares a photo taken with the in-app camera (CameraCaptureModal) for upload.
+ * The system camera app is deliberately not used: launching it can get Guest Book killed
+ * by Android on low-memory phones, which looked like the app restarting after a photo.
+ */
+export async function prepareCapturedPhoto(uri: string): Promise<PickedFile> {
+  return compressImage(uri);
 }
 
 export async function pickPhoto(): Promise<PickedFile | null> {
-  const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
+  const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: false });
   if (res.canceled || !res.assets?.length) return null;
   return compressImage(res.assets[0].uri);
 }

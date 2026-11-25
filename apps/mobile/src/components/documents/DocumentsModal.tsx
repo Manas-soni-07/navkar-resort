@@ -1,7 +1,9 @@
 /**
  * Shows the documents attached to a booking (guest ID proofs) or an expense (receipts),
- * and lets staff add more by camera, gallery or PDF. Files are stored privately;
- * each "View" opens a link that expires after 5 minutes.
+ * and lets staff add more. Adding is two clear steps:
+ *   1. Select files (Camera / Gallery / PDF) - they are listed as "Not uploaded yet".
+ *   2. Press "Upload" - each file shows "Uploading…" then "Uploaded".
+ * Files are stored privately; each "View" opens a link that expires after 5 minutes.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -22,7 +24,8 @@ import { spacing, borderRadius } from '../../theme/spacing';
 import { Button } from '../common/Button';
 import { Icon } from '../common/Icon';
 import { apiClient, StoredDocument } from '../../services/apiClient';
-import { takePhoto, pickPhoto, pickPdf, uploadDocument, DocEntityType, PickedFile } from '../../services/documentService';
+import { DocEntityType } from '../../services/documentService';
+import { AttachButtons, AttachmentList, DOC_TYPE_LABELS, useAttachments } from './Attachments';
 
 interface DocTypeOption {
   id: string;
@@ -41,14 +44,6 @@ const OPTIONS: Record<DocEntityType, DocTypeOption[]> = {
   ],
 };
 
-const LABELS: Record<string, string> = {
-  id_front: 'ID Front',
-  id_back: 'ID Back',
-  id_document: 'ID Document',
-  receipt: 'Receipt',
-  other: 'Other',
-};
-
 interface Props {
   visible: boolean;
   onClose: () => void;
@@ -61,9 +56,10 @@ interface Props {
 export const DocumentsModal: React.FC<Props> = ({ visible, onClose, entityType, entityId, title, subtitle }) => {
   const [docs, setDocs] = useState<StoredDocument[]>([]);
   const [loading, setLoading] = useState(false);
-  const [uploading, setUploading] = useState(false);
   const [docType, setDocType] = useState<string>(OPTIONS[entityType][0].id);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const att = useAttachments();
 
   const load = useCallback(async () => {
     if (!entityId) return;
@@ -81,27 +77,48 @@ export const DocumentsModal: React.FC<Props> = ({ visible, onClose, entityType, 
   useEffect(() => {
     if (visible) {
       setDocType(OPTIONS[entityType][0].id);
+      setNotice(null);
+      att.clear();
       load();
     }
-  }, [visible, entityType, load]);
+  }, [visible, entityType, load]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleAdd = async (source: 'camera' | 'gallery' | 'pdf') => {
-    try {
-      const file: PickedFile | null =
-        source === 'camera' ? await takePhoto() : source === 'gallery' ? await pickPhoto() : await pickPdf();
-      if (!file) return;
-      setUploading(true);
-      await uploadDocument(entityType, entityId, docType, file);
-      await load();
-    } catch (e: any) {
-      Alert.alert('Upload Failed', e?.message || 'Could not upload the document.');
-    } finally {
-      setUploading(false);
+  const handleUpload = async () => {
+    setNotice(null);
+    const { ok, failed } = await att.uploadAll(entityType, entityId);
+    await load();
+    if (failed === 0) {
+      setNotice({ ok: true, text: `${ok} ${ok === 1 ? 'file' : 'files'} uploaded successfully.` });
+      // They now appear in "Uploaded documents" above, so drop them from the selection.
+      att.clear();
+    } else {
+      setNotice({
+        ok: false,
+        text: `${ok} uploaded, ${failed} failed. Check your internet and tap Upload again.`,
+      });
     }
   };
 
+  const handleClose = () => {
+    if (att.uploading) return;
+    if (att.pendingCount > 0) {
+      Alert.alert(
+        'Files Not Uploaded',
+        `You selected ${att.pendingCount} ${att.pendingCount === 1 ? 'file' : 'files'} but did not upload ${
+          att.pendingCount === 1 ? 'it' : 'them'
+        }. Close anyway?`,
+        [
+          { text: 'Go Back', style: 'cancel' },
+          { text: 'Discard & Close', style: 'destructive', onPress: onClose },
+        ]
+      );
+      return;
+    }
+    onClose();
+  };
+
   const handleDelete = (doc: StoredDocument) => {
-    Alert.alert('Delete Document', `Delete this ${LABELS[doc.docType] || 'document'}? This cannot be undone.`, [
+    Alert.alert('Delete Document', `Delete this ${DOC_TYPE_LABELS[doc.docType] || 'document'}? This cannot be undone.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -126,8 +143,10 @@ export const DocumentsModal: React.FC<Props> = ({ visible, onClose, entityType, 
     }
   };
 
+  const pending = att.pendingCount;
+
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={handleClose}>
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
           <View style={styles.header}>
@@ -135,27 +154,29 @@ export const DocumentsModal: React.FC<Props> = ({ visible, onClose, entityType, 
               <Text style={styles.title}>{title}</Text>
               {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
             </View>
-            <TouchableOpacity onPress={onClose} hitSlop={12}>
+            <TouchableOpacity onPress={handleClose} hitSlop={12}>
               <Icon name="x" size={22} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
-          {entityType === 'booking' ? (
-            <View style={styles.notice}>
-              <Icon name="shield" size={14} color={colors.goldDark} />
-              <Text style={styles.noticeText}>
-                For Aadhaar, upload the masked copy (only the last 4 digits visible). Files are private to this hotel.
-              </Text>
-            </View>
-          ) : null}
+          <ScrollView style={styles.scroll} contentContainerStyle={{ paddingBottom: spacing.md }} keyboardShouldPersistTaps="handled">
+            {entityType === 'booking' ? (
+              <View style={styles.notice}>
+                <Icon name="shield" size={14} color={colors.goldDark} />
+                <Text style={styles.noticeText}>
+                  For Aadhaar, upload the masked copy (only the last 4 digits visible). Files are private to this hotel.
+                </Text>
+              </View>
+            ) : null}
 
-          <ScrollView style={{ maxHeight: 320 }} contentContainerStyle={{ paddingBottom: spacing.sm }}>
+            {/* Step 0: what is already stored */}
+            <Text style={styles.sectionLabel}>Uploaded documents ({docs.length})</Text>
             {loading ? (
               <ActivityIndicator color={colors.primaryNavy} style={{ marginVertical: spacing.lg }} />
             ) : error ? (
               <Text style={styles.errorText}>{error}</Text>
             ) : docs.length === 0 ? (
-              <Text style={styles.emptyText}>No documents attached yet.</Text>
+              <Text style={styles.emptyText}>Nothing uploaded yet.</Text>
             ) : (
               docs.map((d) => (
                 <View key={d.id} style={styles.docRow}>
@@ -167,11 +188,14 @@ export const DocumentsModal: React.FC<Props> = ({ visible, onClose, entityType, 
                     )}
                   </TouchableOpacity>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.docLabel}>{LABELS[d.docType] || d.docType}</Text>
-                    <Text style={styles.docMeta}>
-                      {d.contentType === 'application/pdf' ? 'PDF' : 'Photo'}
-                      {d.sizeBytes ? ` • ${Math.max(1, Math.round(d.sizeBytes / 1024))} KB` : ''}
-                    </Text>
+                    <Text style={styles.docLabel}>{DOC_TYPE_LABELS[d.docType] || d.docType}</Text>
+                    <View style={styles.uploadedBadge}>
+                      <Icon name="check-circle" size={12} color={colors.success} />
+                      <Text style={styles.uploadedText}>
+                        Uploaded • {d.contentType === 'application/pdf' ? 'PDF' : 'Photo'}
+                        {d.sizeBytes ? ` • ${Math.max(1, Math.round(d.sizeBytes / 1024))} KB` : ''}
+                      </Text>
+                    </View>
                   </View>
                   <TouchableOpacity onPress={() => handleView(d)} style={styles.linkBtn}>
                     <Text style={styles.linkText}>View</Text>
@@ -182,35 +206,65 @@ export const DocumentsModal: React.FC<Props> = ({ visible, onClose, entityType, 
                 </View>
               ))
             )}
+
+            {notice ? (
+              <View style={[styles.result, notice.ok ? styles.resultOk : styles.resultBad]}>
+                <Icon
+                  name={notice.ok ? 'check-circle' : 'alert-circle'}
+                  size={16}
+                  color={notice.ok ? colors.success : colors.error}
+                />
+                <Text style={[styles.resultText, { color: notice.ok ? colors.success : colors.error }]}>{notice.text}</Text>
+              </View>
+            ) : null}
+
+            {/* Step 1: select */}
+            <Text style={[styles.sectionLabel, { marginTop: spacing.lg }]}>Step 1 • Choose document type, then select file</Text>
+            <View style={styles.chipRow}>
+              {OPTIONS[entityType].map((o) => (
+                <TouchableOpacity
+                  key={o.id}
+                  style={[styles.chip, docType === o.id && styles.chipActive]}
+                  onPress={() => setDocType(o.id)}
+                >
+                  <Text style={[styles.chipText, docType === o.id && styles.chipTextActive]}>{o.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <AttachButtons onPick={(src) => att.add(src, docType)} disabled={att.uploading || att.preparing} />
+            {att.preparing ? (
+              <View style={styles.preparingRow}>
+                <ActivityIndicator size="small" color={colors.primaryNavy} />
+                <Text style={styles.preparingText}>Preparing file…</Text>
+              </View>
+            ) : null}
+
+            {att.items.length > 0 ? (
+              <View style={{ marginTop: spacing.md }}>
+                <Text style={styles.sectionLabel}>Selected files ({att.items.length})</Text>
+                <AttachmentList items={att.items} onRemove={att.remove} />
+              </View>
+            ) : null}
           </ScrollView>
 
-          <Text style={styles.sectionLabel}>Add document as</Text>
-          <View style={styles.chipRow}>
-            {OPTIONS[entityType].map((o) => (
-              <TouchableOpacity
-                key={o.id}
-                style={[styles.chip, docType === o.id && styles.chipActive]}
-                onPress={() => setDocType(o.id)}
-              >
-                <Text style={[styles.chipText, docType === o.id && styles.chipTextActive]}>{o.label}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          {uploading ? (
-            <View style={styles.uploadingRow}>
-              <ActivityIndicator color={colors.primaryNavy} />
-              <Text style={styles.uploadingText}>Uploading securely…</Text>
-            </View>
-          ) : (
-            <View style={styles.buttonRow}>
-              <Button title="Camera" icon="plus" size="sm" onPress={() => handleAdd('camera')} style={styles.btn} />
-              <Button title="Gallery" variant="outline" size="sm" onPress={() => handleAdd('gallery')} style={styles.btn} />
-              <Button title="PDF" variant="outline" size="sm" onPress={() => handleAdd('pdf')} style={styles.btn} />
-            </View>
-          )}
+          {/* Step 2: upload */}
+          <Button
+            title={
+              att.uploading
+                ? 'Uploading…'
+                : pending > 0
+                ? `Step 2 • Upload ${pending} ${pending === 1 ? 'File' : 'Files'}`
+                : 'Select a file to upload'
+            }
+            icon="upload"
+            onPress={handleUpload}
+            loading={att.uploading}
+            disabled={pending === 0 || att.uploading || att.preparing}
+            style={{ marginTop: spacing.sm }}
+          />
         </View>
       </View>
+      {att.cameraElement}
     </Modal>
   );
 };
@@ -223,7 +277,9 @@ const styles = StyleSheet.create({
     borderTopRightRadius: borderRadius.xl,
     padding: spacing.lg,
     paddingBottom: spacing.xxl,
+    maxHeight: '92%',
   },
+  scroll: { flexGrow: 0, flexShrink: 1 },
   header: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: spacing.md },
   title: { ...typography.h4, color: colors.textPrimary },
   subtitle: { ...typography.caption, color: colors.textSecondary, marginTop: 2 },
@@ -238,8 +294,8 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
   },
   noticeText: { ...typography.caption, color: colors.goldDark, flex: 1 },
-  emptyText: { ...typography.caption, color: colors.textMuted, textAlign: 'center', marginVertical: spacing.lg },
-  errorText: { ...typography.caption, color: colors.error, textAlign: 'center', marginVertical: spacing.lg },
+  emptyText: { ...typography.caption, color: colors.textMuted, marginVertical: spacing.sm },
+  errorText: { ...typography.caption, color: colors.error, marginVertical: spacing.sm },
   docRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -259,11 +315,12 @@ const styles = StyleSheet.create({
   },
   thumbImage: { width: 48, height: 48 },
   docLabel: { ...typography.bodyMedium, color: colors.textPrimary },
-  docMeta: { ...typography.caption, color: colors.textSecondary },
+  uploadedBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  uploadedText: { ...typography.caption, color: colors.success },
   linkBtn: { paddingHorizontal: spacing.xs, paddingVertical: spacing.xs },
   linkText: { ...typography.captionMedium, color: colors.accentBlue },
-  sectionLabel: { ...typography.captionMedium, color: colors.textSecondary, marginTop: spacing.md, marginBottom: spacing.xs },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginBottom: spacing.md },
+  sectionLabel: { ...typography.captionMedium, color: colors.textSecondary, marginBottom: spacing.xs },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginBottom: spacing.sm },
   chip: {
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs + 2,
@@ -275,10 +332,20 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: colors.primaryNavy, borderColor: colors.primaryNavy },
   chipText: { ...typography.captionMedium, color: colors.textSecondary },
   chipTextActive: { color: colors.textInverse },
-  buttonRow: { flexDirection: 'row', gap: spacing.sm },
-  btn: { flex: 1 },
-  uploadingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, paddingVertical: spacing.md },
-  uploadingText: { ...typography.caption, color: colors.textSecondary },
+  preparingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.sm },
+  preparingText: { ...typography.caption, color: colors.textSecondary },
+  result: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    padding: spacing.sm,
+    borderRadius: borderRadius.md,
+    borderWidth: 1,
+    marginTop: spacing.md,
+  },
+  resultOk: { backgroundColor: colors.successLight, borderColor: colors.successBorder },
+  resultBad: { backgroundColor: colors.errorLight, borderColor: colors.errorBorder },
+  resultText: { ...typography.captionMedium, flex: 1 },
 });
 
 export default DocumentsModal;

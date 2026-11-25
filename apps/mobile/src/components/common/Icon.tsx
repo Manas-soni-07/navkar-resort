@@ -12,7 +12,7 @@ import {
   ChevronRight, Circle, CircleAlert, CircleArrowDown, CircleCheck, Clock, CreditCard, Database,
   DollarSign, Download, Eye, EyeOff, FileText, Filter, Globe, Hotel, Info, Key, Layers, LayoutGrid, Lock,
   LogIn, LogOut, Mail, MapPin, Phone, Plus, Receipt, RefreshCw, RotateCcw, Search, Settings,
-  Share2, Shield, SquarePen, TrendingDown, TrendingUp, TriangleAlert, User, UserCheck, Users, X,
+  Share2, Shield, Camera, Image as ImageIcon, Upload, Trash2, SwitchCamera, Zap, ZapOff, SquarePen, TrendingDown, TrendingUp, TriangleAlert, User, UserCheck, Users, X,
   type LucideIcon,
 } from 'lucide-react-native';
 import { colors } from '../../theme/colors';
@@ -33,6 +33,7 @@ const LUCIDE: Record<string, LucideIcon> = {
   database: Database, settings: Settings, filter: Filter, layers: Layers, globe: Globe,
   'map-pin': MapPin, phone: Phone, edit: SquarePen, 'rotate-ccw': RotateCcw, info: Info,
   search: Search, download: Download, 'share-2': Share2, 'file-text': FileText, circle: Circle,
+  camera: Camera, image: ImageIcon, upload: Upload, trash: Trash2, 'switch-camera': SwitchCamera, zap: Zap, 'zap-off': ZapOff,
 };
 
 export type IconName =
@@ -86,6 +87,13 @@ export type IconName =
   | 'share-2'
   | 'file-text'
   | 'download'
+  | 'camera'
+  | 'image'
+  | 'upload'
+  | 'trash'
+  | 'switch-camera'
+  | 'zap'
+  | 'zap-off'
   | 'circle';
 
 interface IconProps {

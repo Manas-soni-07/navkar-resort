@@ -2,7 +2,7 @@
   "expo": {
     "name": "Guest Book",
     "slug": "resortos",
-    "version": "1.5.0",
+    "version": "1.6.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "resortos",
@@ -25,7 +25,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "package": "com.resortos.app",
-      "versionCode": 7
+      "versionCode": 8
     },
     "web": {
       "favicon": "./assets/favicon.png",
@@ -44,8 +44,16 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "ResortOS needs access to your photos to attach guest ID documents and expense receipts.",
-          "cameraPermission": "ResortOS needs the camera to photograph guest ID documents and expense receipts."
+          "photosPermission": "Guest Book needs access to your photos to attach guest ID documents and expense receipts.",
+          "cameraPermission": "Guest Book needs the camera to photograph guest ID documents and expense receipts.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Guest Book needs the camera to photograph guest ID documents and expense receipts.",
+          "recordAudioAndroid": false
         }
       ]
     ],

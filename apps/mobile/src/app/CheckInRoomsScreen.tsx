@@ -35,6 +35,7 @@ import { Room, Booking, IdProofType } from '../types/hotel';
 import { apiClient } from '../services/apiClient';
 import { ExportGuestsModal } from '../components/documents/ExportGuestsModal';
 import { DocumentsModal } from '../components/documents/DocumentsModal';
+import { AttachButtons, AttachmentList, useAttachments } from '../components/documents/Attachments';
 
 interface ExtraChargeItem {
   id: string;
@@ -115,6 +116,9 @@ export const CheckInRoomsScreen: React.FC = () => {
   const [walkInAddress, setWalkInAddress] = useState('');
   const [walkInIdType, setWalkInIdType] = useState('Aadhaar Card');
   const [walkInIdNumber, setWalkInIdNumber] = useState('');
+  const [walkInDocType, setWalkInDocType] = useState<'id_front' | 'id_back'>('id_front');
+  const [walkInSubmitting, setWalkInSubmitting] = useState(false);
+  const walkInDocs = useAttachments();
 
   // --- Room Reassignment & Pending Check-in Modal ---
   const [showReassignModal, setShowReassignModal] = useState(false);
@@ -224,6 +228,9 @@ export const CheckInRoomsScreen: React.FC = () => {
     setWalkInIdNumber('');
     setWalkInNotes('');
     setWalkInPaymentStatus('paid');
+    setWalkInIdType('Aadhaar Card');
+    setWalkInDocType('id_front');
+    walkInDocs.clear();
 
     if (firstAvail) {
       setWalkInRoomId(firstAvail.id);
@@ -273,9 +280,11 @@ export const CheckInRoomsScreen: React.FC = () => {
     const advanceAmt = parseFloat(walkInAdvance) || 0;
     const payStatus: 'paid' | 'partial' | 'unpaid' = advanceAmt >= totalAmt ? 'paid' : advanceAmt > 0 ? 'partial' : 'unpaid';
 
+    if (walkInSubmitting) return;
+    setWalkInSubmitting(true);
     try {
       // Create a confirmed booking and immediately check-in
-      await createBooking({
+      const created = await createBooking({
         hotelId: selectedHotel.id,
         guestName: walkInGuestName.trim(),
         guestPhone: walkInPhone.trim(),
@@ -303,9 +312,16 @@ export const CheckInRoomsScreen: React.FC = () => {
         city: walkInAddress.trim(),
       });
 
+      // Upload the ID proofs selected in the form, now that the booking exists.
+      let docResult = { ok: 0, failed: 0 };
+      if (walkInDocs.pendingCount > 0 && created?.id) {
+        docResult = await walkInDocs.uploadAll('booking', created.id);
+      }
+
       // Switch active tab to Arrivals & In-House view to view the check-in immediately
       setActiveTab('arrivals');
       setShowWalkInModal(false);
+      walkInDocs.clear();
 
       // Reset walk-in input fields
       setWalkInGuestName('');
@@ -316,10 +332,16 @@ export const CheckInRoomsScreen: React.FC = () => {
 
       Alert.alert(
         'Walk-In Successful',
-        `Guest ${walkInGuestName} successfully checked in to Room ${selectedWalkInRoom.roomNumber} (${selectedHotel.name})!`
+        `Guest ${walkInGuestName} successfully checked in to Room ${selectedWalkInRoom.roomNumber} (${selectedHotel.name})!` +
+          (docResult.ok > 0 ? `\n\n✓ ${docResult.ok} ID ${docResult.ok === 1 ? 'document' : 'documents'} uploaded.` : '') +
+          (docResult.failed > 0
+            ? `\n\n⚠ ${docResult.failed} ${docResult.failed === 1 ? 'document' : 'documents'} could not be uploaded. Tap the guest's "ID Documents" button to upload again.`
+            : '')
       );
     } catch (err: any) {
       Alert.alert('Check-In Failed', err.message || 'Unable to complete walk-in check-in.');
+    } finally {
+      setWalkInSubmitting(false);
     }
   };
 
@@ -780,7 +802,7 @@ export const CheckInRoomsScreen: React.FC = () => {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.modalOverlay}
         >
-          <View style={styles.modalCard}>
+          <View style={[styles.modalCard, styles.walkInCard]}>
             <View style={styles.modalHeader}>
               <View>
                 <Text style={styles.modalTitle}>Walk-In Room Booking & Check-In</Text>
@@ -791,7 +813,13 @@ export const CheckInRoomsScreen: React.FC = () => {
               </TouchableOpacity>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <ScrollView
+              style={styles.walkInScroll}
+              contentContainerStyle={styles.walkInScrollContent}
+              showsVerticalScrollIndicator
+              keyboardShouldPersistTaps="handled"
+              nestedScrollEnabled
+            >
               {/* Field 1: Guest Full Name */}
               <Input
                 label="1. Guest Full Name *"
@@ -971,33 +999,90 @@ export const CheckInRoomsScreen: React.FC = () => {
                 onChangeText={setWalkInAddress}
               />
 
-              <View style={styles.halfRow}>
-                <Input
-                  label="ID Type"
-                  value={walkInIdType}
-                  onChangeText={setWalkInIdType}
-                  containerStyle={styles.halfInput}
+              <Text style={styles.formSectionLabel}>ID Type</Text>
+              <View style={styles.idTypeRow}>
+                {(['Aadhaar Card', 'Passport', 'Driving License', 'Voter ID'] as const).map((t) => (
+                  <TouchableOpacity
+                    key={t}
+                    style={[styles.idTypeChip, walkInIdType === t && styles.idTypeChipActive]}
+                    onPress={() => setWalkInIdType(t)}
+                  >
+                    <Text style={[styles.idTypeText, walkInIdType === t && styles.idTypeTextActive]}>{t}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Input
+                label="ID Number"
+                placeholder="e.g. 4821 9920 1120"
+                value={walkInIdNumber}
+                onChangeText={setWalkInIdNumber}
+              />
+
+              {/* ID proof upload */}
+              <View style={styles.idDocsBox}>
+                <Text style={styles.formSectionLabel}>Upload {walkInIdType} (photo or PDF)</Text>
+                <Text style={styles.idDocsHint}>
+                  Choose the side, then tap Camera, Gallery or PDF. For Aadhaar, use the masked copy.
+                </Text>
+                <View style={styles.idTypeRow}>
+                  {([
+                    ['id_front', 'Front side'],
+                    ['id_back', 'Back side'],
+                  ] as const).map(([id, label]) => (
+                    <TouchableOpacity
+                      key={id}
+                      style={[styles.idTypeChip, walkInDocType === id && styles.idTypeChipActive]}
+                      onPress={() => setWalkInDocType(id)}
+                    >
+                      <Text style={[styles.idTypeText, walkInDocType === id && styles.idTypeTextActive]}>{label}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <AttachButtons
+                  onPick={(src) => walkInDocs.add(src, walkInDocType)}
+                  disabled={walkInSubmitting || walkInDocs.preparing}
                 />
-                <Input
-                  label="ID Number"
-                  placeholder="e.g. 4821 9920 1120"
-                  value={walkInIdNumber}
-                  onChangeText={setWalkInIdNumber}
-                  containerStyle={styles.halfInput}
-                />
+                {walkInDocs.preparing ? <Text style={[styles.idDocsHint, { marginTop: spacing.sm }]}>Preparing file…</Text> : null}
+                {walkInDocs.items.length > 0 ? (
+                  <View style={{ marginTop: spacing.sm }}>
+                    <AttachmentList items={walkInDocs.items} onRemove={walkInDocs.remove} />
+                    {walkInDocs.pendingCount > 0 ? (
+                      <View style={styles.idDocsPendingNote}>
+                        <Icon name="info" size={14} color={colors.info} />
+                        <Text style={styles.idDocsPendingText}>
+                          {walkInDocs.pendingCount} {walkInDocs.pendingCount === 1 ? 'file is' : 'files are'} ready. They
+                          upload when you press the "Check-In & Upload" button below.
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                ) : null}
               </View>
 
               <Button
-                title={selectedWalkInRoom ? `Check-In to Room ${selectedWalkInRoom.roomNumber}` : 'Select Room to Check-In'}
+                title={
+                  walkInSubmitting
+                    ? walkInDocs.uploading
+                      ? 'Uploading ID documents…'
+                      : 'Checking in…'
+                    : !selectedWalkInRoom
+                    ? 'Select Room to Check-In'
+                    : walkInDocs.pendingCount > 0
+                    ? `Check-In & Upload ${walkInDocs.pendingCount} ${walkInDocs.pendingCount === 1 ? 'Document' : 'Documents'}`
+                    : `Check-In to Room ${selectedWalkInRoom.roomNumber}`
+                }
+                icon={walkInDocs.pendingCount > 0 && !walkInSubmitting ? 'upload' : undefined}
                 onPress={handleWalkInCheckIn}
                 variant="primary"
                 size="lg"
                 style={styles.modalSaveBtn}
-                disabled={!selectedWalkInRoom}
+                loading={walkInSubmitting}
+                disabled={!selectedWalkInRoom || walkInSubmitting}
               />
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
+        {walkInDocs.cameraElement}
       </Modal>
 
       {/* ============================================================== */}
@@ -1023,7 +1108,7 @@ export const CheckInRoomsScreen: React.FC = () => {
               </TouchableOpacity>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false}>
+            <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false} nestedScrollEnabled>
               <Text style={styles.formSectionLabel}>
                 Available Rooms for these dates ({availableRoomsForReassign.length})
               </Text>
@@ -1090,7 +1175,7 @@ export const CheckInRoomsScreen: React.FC = () => {
               </TouchableOpacity>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
               {/* Extra Items List */}
               <Text style={styles.formSectionLabel}>Extra Line Charges (Food, Water, Laundry)</Text>
               {extraItems.map((item) => (
@@ -1513,6 +1598,43 @@ const styles = StyleSheet.create({
     maxHeight: '90%',
     ...shadows.lg,
   },
+  // Fixed height (not only maxHeight) so the form's ScrollView knows its size on the first
+  // layout. With only maxHeight, Android could not scroll to the bottom until a re-render.
+  walkInCard: { height: '92%' },
+  walkInScroll: { flex: 1 },
+  walkInScrollContent: { paddingBottom: spacing.xl },
+  modalScroll: { flexGrow: 0, flexShrink: 1 },
+  idTypeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginBottom: spacing.md },
+  idTypeChip: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 2,
+    borderRadius: borderRadius.full,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceSubtle,
+  },
+  idTypeChipActive: { backgroundColor: colors.primaryNavy, borderColor: colors.primaryNavy },
+  idTypeText: { ...typography.captionMedium, color: colors.textSecondary },
+  idTypeTextActive: { color: colors.textInverse },
+  idDocsBox: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderStyle: 'dashed',
+    borderRadius: borderRadius.md,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+    backgroundColor: colors.background,
+  },
+  idDocsHint: { ...typography.caption, color: colors.textSecondary, marginBottom: spacing.sm },
+  idDocsPendingNote: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+    marginTop: spacing.sm,
+    padding: spacing.sm,
+    borderRadius: borderRadius.sm,
+    backgroundColor: colors.infoLight,
+  },
+  idDocsPendingText: { ...typography.caption, color: colors.info, flex: 1 },
   modalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
