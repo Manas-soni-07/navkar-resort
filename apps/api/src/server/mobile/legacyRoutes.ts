@@ -403,6 +403,27 @@ router.get('/bookings', async (req, res) => {
       };
     });
 
+    // Rooms held by each booking: booking_rooms rows (group bookings) or the single roomId.
+    const bookingIds = mapped.map((m) => m.id);
+    const roomsByBooking = new Map();
+    if (bookingIds.length) {
+      const [brRows] = await pool.query(
+        `SELECT br.bookingId, br.roomId, r.roomNumber FROM booking_rooms br JOIN rooms r ON r.id = br.roomId
+          WHERE br.bookingId IN (${bookingIds.map(() => "?").join(",")})
+          ORDER BY r.floor, CAST(r.roomNumber AS UNSIGNED), r.roomNumber`,
+        bookingIds
+      );
+      for (const x of brRows) {
+        if (!roomsByBooking.has(x.bookingId)) roomsByBooking.set(x.bookingId, []);
+        roomsByBooking.get(x.bookingId).push(x);
+      }
+    }
+    for (const m of mapped) {
+      const list = roomsByBooking.get(m.id);
+      m.roomIds = list ? list.map((x) => x.roomId) : m.roomId ? [m.roomId] : [];
+      m.roomNumbers = list ? list.map((x) => x.roomNumber) : m.roomNumber ? [m.roomNumber] : [];
+    }
+
     res.json(mapped);
   } catch (error) {
     res.status(500).json({ error: error.message });

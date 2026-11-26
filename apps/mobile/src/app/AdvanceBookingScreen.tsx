@@ -31,6 +31,7 @@ import { Button } from '../components/common/Button';
 import { formatCurrency, formatDate, formatClock } from '../utils/formatters';
 import { apiClient } from '../services/apiClient';
 import { istToday, addDays } from '../components/common/MiniCalendarModal';
+import { RoomPickerModal } from '../components/common/RoomPickerModal';
 import { Booking } from '../types/hotel';
 
 export const AdvanceBookingScreen: React.FC = () => {
@@ -81,9 +82,12 @@ export const AdvanceBookingScreen: React.FC = () => {
   const [allocatedRooms, setAllocatedRooms] = useState('');
 
   // Additional Allocation Modal
-  const [allocateModalVisible, setAllocateModalVisible] = useState(false);
-  const [selectedEventBooking, setSelectedEventBooking] = useState<Booking | null>(null);
-  const [extraRoomsCount, setExtraRoomsCount] = useState('2');
+  // Rooms for a new booking: null = the server auto-picks free rooms (preferring the room type).
+  const [formRoomIds, setFormRoomIds] = useState<string[] | null>(null);
+  const [showFormPicker, setShowFormPicker] = useState(false);
+  // Change / add rooms of an existing booking
+  const [roomsTarget, setRoomsTarget] = useState<Booking | null>(null);
+  const [savingRooms, setSavingRooms] = useState(false);
 
   const roomTypeOptions = [
     'Deluxe Room',
@@ -129,6 +133,7 @@ export const AdvanceBookingScreen: React.FC = () => {
     setEventName('');
     setRequiredRooms('');
     setAllocatedRooms('');
+    setFormRoomIds(null);
     setShowAddModal(true);
   };
 
@@ -148,10 +153,10 @@ export const AdvanceBookingScreen: React.FC = () => {
     const count = parseInt(totalRoomsCount, 10) || 0;
     const req = parseInt(requiredRooms, 10) || 0;
     const alloc = bookingType === 'event' ? parseInt(allocatedRooms, 10) || req : count;
-    const rem = Math.max(0, req - alloc);
     const advance = parseFloat(advanceAmount) || 0;
     const nights = nightsBetween(checkInDate, checkOutDate);
-    const roomsBooked = bookingType === 'event' ? alloc : count;
+    const chosenRooms = formRoomIds && formRoomIds.length ? formRoomIds : null;
+    const roomsBooked = chosenRooms ? chosenRooms.length : bookingType === 'event' ? alloc : count;
 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(checkInDate) || !/^\d{4}-\d{2}-\d{2}$/.test(checkOutDate) || nights < 1) {
       Alert.alert('Check Dates', 'Enter dates as YYYY-MM-DD, with check-out at least one day after check-in.');
@@ -172,7 +177,8 @@ export const AdvanceBookingScreen: React.FC = () => {
 
     setSubmitting(true);
     try {
-      await createBooking({
+      const created = await createBooking({
+        ...(chosenRooms ? { roomIds: chosenRooms } : { autoAssignRooms: roomsBooked }),
         hotelId: selectedHotel.id,
         guestName,
         guestPhone,
@@ -191,14 +197,21 @@ export const AdvanceBookingScreen: React.FC = () => {
         bookingType,
         eventName: bookingType === 'event' ? eventName : undefined,
         requiredRooms: bookingType === 'event' ? req : undefined,
-        allocatedRooms: bookingType === 'event' ? alloc : undefined,
-        remainingRooms: bookingType === 'event' ? rem : undefined,
+        allocatedRooms: bookingType === 'event' ? roomsBooked : undefined,
+        remainingRooms: bookingType === 'event' ? Math.max(0, req - roomsBooked) : undefined,
         roomPrice: price,
         advanceAmount: advance,
-      });
+      } as any);
 
       setShowAddModal(false);
-      Alert.alert('Booking Saved', `${roomsBooked} ${roomsBooked === 1 ? 'room' : 'rooms'} booked for ${nights} ${nights === 1 ? 'night' : 'nights'}.`);
+      const numbers: string[] = created?.roomNumbers || [];
+      Alert.alert(
+        'Booking Saved',
+        `${roomsBooked} ${roomsBooked === 1 ? 'room' : 'rooms'} blocked for ${nights} ${nights === 1 ? 'night' : 'nights'}` +
+          (numbers.length ? `:\n${numbers.join(', ')}` : '.') +
+          '\n\nThese rooms are no longer offered to walk-ins for these dates.' +
+          (bookingType === 'event' && req > roomsBooked ? `\n\n${req - roomsBooked} more rooms still needed.` : '')
+      );
     } catch (err: any) {
       console.error('Failed to create booking:', err);
       Alert.alert(
@@ -210,28 +223,31 @@ export const AdvanceBookingScreen: React.FC = () => {
     }
   };
 
-  const openAllocateModal = (booking: Booking) => {
-    setSelectedEventBooking(booking);
-    setExtraRoomsCount('1');
-    setAllocateModalVisible(true);
+  const openRoomsPicker = (booking: Booking) => setRoomsTarget(booking);
+
+  const handleSaveRooms = async (roomIds: string[]) => {
+    if (!roomsTarget) return;
+    setSavingRooms(true);
+    try {
+      const r = await apiClient.setBookingRooms(roomsTarget.id, roomIds);
+      const who = roomsTarget.eventName || roomsTarget.guestName;
+      setRoomsTarget(null);
+      await refresh();
+      Alert.alert(
+        'Rooms Saved',
+        `${r.roomNumbers.length} ${r.roomNumbers.length === 1 ? 'room' : 'rooms'} blocked for ${who}:\n${r.roomNumbers.join(', ')}` +
+          (r.remainingRooms > 0 ? `\n\n${r.remainingRooms} more rooms still needed.` : '')
+      );
+    } catch (e: any) {
+      Alert.alert('Not Saved', e?.message || 'Could not save the rooms.');
+    } finally {
+      setSavingRooms(false);
+    }
   };
 
-  const handleSaveAdditionalAllocation = async () => {
-    if (!selectedEventBooking) return;
-    const extra = parseInt(extraRoomsCount, 10) || 0;
-    if (extra <= 0) {
-      Alert.alert('Invalid Count', 'Please enter a valid room count');
-      return;
-    }
-    try {
-      const r = await apiClient.allocateEventRooms(selectedEventBooking.id, extra);
-      setAllocateModalVisible(false);
-      await refresh();
-      Alert.alert('Allocation Updated', `Allocated ${r.allocatedRooms} of ${r.requiredRooms} rooms (${r.remainingRooms} remaining).`);
-    } catch (e: any) {
-      Alert.alert('Not Saved', e?.message || 'Could not update the room allocation.');
-    }
-  };
+  /** '101, 102, 103 … +17 more' */
+  const roomList = (nums: string[], max = 12) =>
+    nums.length <= max ? nums.join(', ') : `${nums.slice(0, max).join(', ')} … +${nums.length - max} more`;
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -311,6 +327,8 @@ export const AdvanceBookingScreen: React.FC = () => {
           const req = b.requiredRooms || alloc;
           const rem = Math.max(0, req - alloc);
           const roomsCount = b.totalRooms || b.allocatedRooms || 1;
+          const isActive = b.status === 'confirmed' || b.status === 'pending' || b.status === 'checked_in';
+          const hasRooms = !!(b.roomIds && b.roomIds.length);
 
           return (
             <Card key={b.id} padding="lg" variant="elevated" style={styles.bookingCard}>
@@ -376,10 +394,20 @@ export const AdvanceBookingScreen: React.FC = () => {
                     {roomsCount} {roomsCount === 1 ? 'Room' : 'Rooms'} Booked{b.roomCategory ? ` • ${b.roomCategory}` : ''}
                   </Text>
                 </View>
+                {b.roomNumbers && b.roomNumbers.length ? (
+                  <Text style={styles.roomListText}>Rooms: {roomList(b.roomNumbers)}</Text>
+                ) : b.status === 'confirmed' || b.status === 'pending' ? (
+                  <View style={styles.noRoomsWarn}>
+                    <Icon name="alert-triangle" size={14} color={colors.warning} />
+                    <Text style={styles.noRoomsWarnText}>
+                      No rooms blocked yet, so these rooms can still be given to walk-ins. Tap "Choose Rooms".
+                    </Text>
+                  </View>
+                ) : null}
                 <View style={styles.stayRow}>
                   <Icon name="user" size={14} color={colors.textSecondary} />
                   <Text style={styles.stayText}>
-                    {b.numberOfGuests || 2} Total Guests {b.roomNumber ? `• Assigned Room: ${b.roomNumber}` : ''}
+                    {b.numberOfGuests || 2} Total Guests
                   </Text>
                 </View>
               </View>
@@ -406,13 +434,19 @@ export const AdvanceBookingScreen: React.FC = () => {
 
               {/* Action Buttons */}
               <View style={styles.actionsRow}>
-                {isEvent && rem > 0 && (
+                {isEvent && rem > 0 && isActive && hasRooms && (
                   <TouchableOpacity
                     style={styles.allocateBtn}
-                    onPress={() => openAllocateModal(b)}
+                    onPress={() => openRoomsPicker(b)}
                   >
                     <Icon name="plus" size={14} color="#7C3AED" />
                     <Text style={styles.allocateBtnText}>Allocate More Rooms</Text>
+                  </TouchableOpacity>
+                )}
+                {isActive && !(isEvent && rem > 0 && hasRooms) && (
+                  <TouchableOpacity style={styles.allocateBtn} onPress={() => openRoomsPicker(b)}>
+                    <Icon name="bed" size={14} color="#7C3AED" />
+                    <Text style={styles.allocateBtnText}>{hasRooms ? 'Change Rooms' : 'Choose Rooms'}</Text>
                   </TouchableOpacity>
                 )}
 
@@ -569,6 +603,36 @@ export const AdvanceBookingScreen: React.FC = () => {
                 ))}
               </ScrollView>
 
+              {/* Which rooms to block */}
+              <Text style={styles.formSectionLabel}>Rooms to Block *</Text>
+              <View style={styles.roomsBox}>
+                {formRoomIds && formRoomIds.length ? (
+                  <Text style={styles.roomsBoxText}>
+                    {formRoomIds.length} chosen:{' '}
+                    {roomList(
+                      rooms
+                        .filter((r) => formRoomIds.includes(r.id))
+                        .map((r) => r.roomNumber)
+                    )}
+                  </Text>
+                ) : (
+                  <Text style={styles.roomsBoxText}>
+                    Auto: the first free rooms for these dates ({roomType} first). They are blocked for this booking.
+                  </Text>
+                )}
+                <View style={styles.roomsBoxActions}>
+                  <TouchableOpacity style={styles.allocateBtn} onPress={() => setShowFormPicker(true)}>
+                    <Icon name="bed" size={14} color="#7C3AED" />
+                    <Text style={styles.allocateBtnText}>{formRoomIds ? 'Change Rooms' : 'Choose Rooms Myself'}</Text>
+                  </TouchableOpacity>
+                  {formRoomIds ? (
+                    <TouchableOpacity style={styles.cancelBtn} onPress={() => setFormRoomIds(null)}>
+                      <Text style={styles.cancelBtnText}>Use Auto</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              </View>
+
               <View style={styles.halfRow}>
                 <Input
                   label="Room Rate / Night (₹)"
@@ -627,59 +691,79 @@ export const AdvanceBookingScreen: React.FC = () => {
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
+        <RoomPickerModal
+          visible={showFormPicker}
+          title="Choose rooms to block"
+          subtitle={bookingType === 'event' ? eventName || 'Event' : guestName || 'Guest'}
+          hotelId={selectedHotel.id}
+          checkInDate={checkInDate}
+          checkOutDate={checkOutDate}
+          initialSelected={formRoomIds || []}
+          needed={
+            bookingType === 'event'
+              ? parseInt(allocatedRooms, 10) || parseInt(requiredRooms, 10) || undefined
+              : parseInt(totalRoomsCount, 10) || undefined
+          }
+          preferCategory={roomType}
+          saveLabel="Use These Rooms"
+          onSave={(ids) => {
+            setFormRoomIds(ids);
+            if (bookingType === 'event') setAllocatedRooms(String(ids.length));
+            else setTotalRoomsCount(String(ids.length));
+            setShowFormPicker(false);
+          }}
+          onClose={() => setShowFormPicker(false)}
+        />
       </Modal>
 
-      {/* Allocate Additional Rooms Modal */}
-      <Modal visible={allocateModalVisible} animationType="fade" transparent>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.modalOverlay}
-        >
-          <View style={[styles.modalCard, styles.smallModal]}>
-            <Text style={styles.modalTitle}>Allocate Additional Rooms</Text>
-            <Text style={styles.eventSubTitle}>
-              {selectedEventBooking?.eventName} • {selectedEventBooking?.guestName}
-            </Text>
-
-            <View style={styles.allocDetailsRow}>
-              <Text style={styles.allocDetailLabel}>Required: {selectedEventBooking?.requiredRooms}</Text>
-              <Text style={styles.allocDetailLabel}>Currently Allocated: {selectedEventBooking?.allocatedRooms}</Text>
-              <Text style={[styles.allocDetailLabel, { color: '#DC2626', fontWeight: '700' }]}>
-                Remaining: {selectedEventBooking?.remainingRooms}
-              </Text>
-            </View>
-
-            <Input
-              label="Additional Rooms to Allocate"
-              placeholder="e.g. 2"
-              value={extraRoomsCount}
-              onChangeText={setExtraRoomsCount}
-              keyboardType="numeric"
-              containerStyle={{ marginVertical: spacing.md }}
-            />
-
-            <View style={styles.modalActionsRow}>
-              <Button
-                title="Cancel"
-                variant="ghost"
-                onPress={() => setAllocateModalVisible(false)}
-                style={{ flex: 1, marginRight: spacing.sm }}
-              />
-              <Button
-                title="Confirm Allocation"
-                variant="primary"
-                onPress={handleSaveAdditionalAllocation}
-                style={{ flex: 1 }}
-              />
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      {/* Change / add rooms of an existing booking */}
+      <RoomPickerModal
+        visible={!!roomsTarget}
+        title={roomsTarget?.eventName ? `Rooms for ${roomsTarget.eventName}` : `Rooms for ${roomsTarget?.guestName || ''}`}
+        subtitle={roomsTarget?.bookingReference}
+        hotelId={roomsTarget?.hotelId || selectedHotel.id}
+        checkInDate={roomsTarget?.checkInDate || istToday()}
+        checkOutDate={roomsTarget?.checkOutDate || addDays(istToday(), 1)}
+        excludeBookingId={roomsTarget?.id}
+        initialSelected={roomsTarget?.roomIds || []}
+        needed={roomsTarget ? roomsTarget.requiredRooms || roomsTarget.totalRooms || roomsTarget.allocatedRooms || 1 : undefined}
+        preferCategory={roomsTarget?.roomCategory}
+        saving={savingRooms}
+        onSave={handleSaveRooms}
+        onClose={() => setRoomsTarget(null)}
+      />
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
+  roomListText: {
+    ...typography.caption,
+    color: colors.primaryNavy,
+    marginLeft: 22,
+    marginTop: -2,
+    marginBottom: spacing.xs,
+  },
+  noRoomsWarn: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+    backgroundColor: colors.warningLight,
+    borderRadius: borderRadius.sm,
+    padding: spacing.sm,
+    marginBottom: spacing.xs,
+  },
+  noRoomsWarnText: { ...typography.caption, color: colors.warning, flex: 1 },
+  roomsBox: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: borderRadius.md,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+    backgroundColor: colors.background,
+    gap: spacing.sm,
+  },
+  roomsBoxText: { ...typography.caption, color: colors.textSecondary },
+  roomsBoxActions: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' },
   safeArea: {
     flex: 1,
     backgroundColor: '#F8FAFC',

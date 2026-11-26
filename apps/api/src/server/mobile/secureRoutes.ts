@@ -11,6 +11,7 @@ import { registerDocumentRoutes } from './documentRoutes';
 import { registerReportRoutes, parseExportParams } from './reportRoutes';
 import { registerSalaryRoutes } from './salaryRoutes';
 import { registerOpsRoutes } from './opsRoutes';
+import { registerRoomAllocationRoutes } from './roomAllocationRoutes';
 import type { MobileContext } from './context';
 
 const MIN_PASSWORD_LENGTH = 8;
@@ -46,6 +47,7 @@ export function buildSecureRoutes(ctx: MobileContext): MobileRouter {
   registerReportRoutes(router, ctx);
   registerSalaryRoutes(router, ctx);
   registerOpsRoutes(router, ctx);
+  registerRoomAllocationRoutes(router, ctx);
 
   router.post('/managers', async (req, res) => {
     const { fullName, email, phone, hotelId, initialPassword } = req.body ?? {};

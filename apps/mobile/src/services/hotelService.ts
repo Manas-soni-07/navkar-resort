@@ -137,13 +137,87 @@ export class HotelService {
     }
 
     const conflicting = bookings.filter((b) => {
-      if (b.status === 'cancelled') return false;
+      if (b.status === 'cancelled' || b.status === 'checked_out') return false;
       if (excludeBookingId && b.id === excludeBookingId) return false;
-      if (b.roomId !== room.id && b.roomNumber !== room.roomNumber) return false;
+      if (b.hotelId && b.hotelId !== room.hotelId) return false;
+      // A booking holds its single room or, for group / event bookings, every room in roomIds.
+      const holds =
+        b.roomId === room.id || (!!b.roomNumber && b.roomNumber === room.roomNumber) || (b.roomIds || []).includes(room.id);
+      if (!holds) return false;
       return checkInDate < b.checkOutDate && checkOutDate > b.checkInDate;
     });
 
     return conflicting.length === 0;
+  }
+
+  /**
+   * Rooms held on `date` (default today) by bookings that have not checked in yet
+   * (advance and event bookings). `unassigned` counts rooms of such bookings whose rooms
+   * have not been chosen yet (older bookings that only stored a number).
+   */
+  public getReservations(rooms: Room[], bookings: Booking[], date?: string) {
+    const day = date || this.getTodayDateString();
+    const hotelIds = new Set(rooms.map((r) => r.hotelId));
+    const roomIds = new Set(rooms.map((r) => r.id));
+    const byRoom = new Map<string, Booking>();
+    const unassignedBookings: Booking[] = [];
+    let unassigned = 0;
+    for (const b of bookings) {
+      if (b.status !== 'confirmed' && b.status !== 'pending') continue;
+      if (!hotelIds.has(b.hotelId)) continue;
+      if (!(b.checkInDate <= day && day < b.checkOutDate)) continue;
+      const held = (b.roomIds && b.roomIds.length ? b.roomIds : b.roomId ? [b.roomId] : []).filter((id) => roomIds.has(id));
+      if (held.length) {
+        held.forEach((id) => {
+          if (!byRoom.has(id)) byRoom.set(id, b);
+        });
+      } else {
+        unassigned += b.totalRooms || b.allocatedRooms || 1;
+        unassignedBookings.push(b);
+      }
+    }
+    return { byRoom, unassigned, unassignedBookings };
+  }
+
+  /** The next booking (checking in after `date`) for each room, for the room grid. */
+  public getUpcomingByRoom(rooms: Room[], bookings: Booking[], date?: string) {
+    const day = date || this.getTodayDateString();
+    const roomIds = new Set(rooms.map((r) => r.id));
+    const next = new Map<string, Booking>();
+    for (const b of bookings) {
+      if (b.status !== 'confirmed' && b.status !== 'pending') continue;
+      if (b.checkInDate <= day) continue;
+      const held = b.roomIds && b.roomIds.length ? b.roomIds : b.roomId ? [b.roomId] : [];
+      for (const id of held) {
+        if (!roomIds.has(id)) continue;
+        const cur = next.get(id);
+        if (!cur || b.checkInDate < cur.checkInDate) next.set(id, b);
+      }
+    }
+    return next;
+  }
+
+  /** Room counts for today, with advance / event reservations taken out of "available". */
+  public getRoomCountsToday(rooms: Room[], bookings: Booking[]) {
+    const res = this.getReservations(rooms, bookings);
+    const totalRooms = rooms.length;
+    const occupiedRooms = rooms.filter((r) => r.status === 'occupied').length;
+    const cleaningRooms = rooms.filter((r) => r.status === 'cleaning').length;
+    const maintenanceRooms = rooms.filter((r) => r.status === 'maintenance').length;
+    const freeNow = rooms.filter((r) => r.status === 'available');
+    const reservedChosen = freeNow.filter((r) => res.byRoom.has(r.id)).length;
+    const reservedRooms = Math.min(freeNow.length, reservedChosen + res.unassigned);
+    const availableRooms = Math.max(0, freeNow.length - reservedRooms);
+    return {
+      totalRooms,
+      occupiedRooms,
+      cleaningRooms,
+      maintenanceRooms,
+      reservedRooms,
+      reservedNotChosen: res.unassigned,
+      availableRooms,
+      reservations: res,
+    };
   }
 
   public getAvailableRooms(
@@ -172,11 +246,8 @@ export class HotelService {
     const targetRooms = hotelId && hotelId !== 'all' ? rooms.filter((r) => r.hotelId === hotelId) : rooms;
     const targetBookings = hotelId && hotelId !== 'all' ? bookings.filter((b) => b.hotelId === hotelId) : bookings;
 
-    const totalRooms = targetRooms.length;
-    const occupiedRooms = targetRooms.filter((r) => r.status === 'occupied').length;
-    const cleaningRooms = targetRooms.filter((r) => r.status === 'cleaning').length;
-    const maintenanceRooms = targetRooms.filter((r) => r.status === 'maintenance').length;
-    const availableRooms = Math.max(0, totalRooms - (occupiedRooms + cleaningRooms + maintenanceRooms));
+    const { totalRooms, occupiedRooms, cleaningRooms, maintenanceRooms, reservedRooms, availableRooms } =
+      this.getRoomCountsToday(targetRooms, targetBookings);
 
     const occupancyPercentage = totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0;
     const today = this.getTodayDateString();
@@ -203,6 +274,7 @@ export class HotelService {
       todayCheckOuts,
       todayBookings,
       occupancyPercentage,
+      reservedRooms,
     };
   }
 

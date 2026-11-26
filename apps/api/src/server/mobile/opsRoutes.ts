@@ -9,7 +9,7 @@
  *   POST  /salary-advances { staffId, amount, advanceDate?, reason?, paymentMethod? }
  *     - staffId is required so payroll can deduct it (the old form saved a free-text name only).
  *   PATCH /salary-advances/:id/link { staffId }   attach an old, unlinked advance to a staff member
- *   PATCH /bookings/:id/allocate { extraRooms }   allocate more rooms to an event/group booking
+ *   (Room allocation for bookings lives in roomAllocationRoutes.ts.)
  *
  * Access rules (admin-only paths, hotel ownership of :id and staffId) are enforced in policy.ts.
  */
@@ -133,24 +133,5 @@ export function registerOpsRoutes(router: MobileRouter, ctx: MobileContext) {
       req.params.id,
     ]);
     res.json({ success: true, id: req.params.id, staffId });
-  });
-
-  // ---------------- Group / event bookings ----------------
-  router.patch('/bookings/:id/allocate', async (req, res) => {
-    const extra = Number(req.body?.extraRooms);
-    if (!Number.isInteger(extra) || extra <= 0) return res.status(400).json({ error: 'Enter how many rooms to add.' });
-    const [rows] = (await pool.query(
-      'SELECT requiredRooms, allocatedRooms, totalRooms FROM bookings WHERE id = ? LIMIT 1',
-      [req.params.id]
-    )) as any;
-    if (!rows.length) return res.status(404).json({ error: 'Booking not found.' });
-    const required = Number(rows[0].requiredRooms) || 0;
-    const allocated = (Number(rows[0].allocatedRooms) || Number(rows[0].totalRooms) || 0) + extra;
-    const remaining = Math.max(0, required - allocated);
-    await pool.query(
-      'UPDATE bookings SET allocatedRooms = ?, remainingRooms = ?, totalRooms = ?, updatedAt = NOW() WHERE id = ?',
-      [allocated, remaining, allocated, req.params.id]
-    );
-    res.json({ success: true, id: req.params.id, requiredRooms: required, allocatedRooms: allocated, remainingRooms: remaining });
   });
 }

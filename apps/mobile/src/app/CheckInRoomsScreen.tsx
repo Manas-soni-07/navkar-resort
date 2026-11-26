@@ -35,6 +35,7 @@ import { Button } from '../components/common/Button';
 import { formatCurrency, floorLabel, formatClock } from '../utils/formatters';
 import { Room, Booking, IdProofType } from '../types/hotel';
 import { apiClient } from '../services/apiClient';
+import { hotelService } from '../services/hotelService';
 import { ExportGuestsModal } from '../components/documents/ExportGuestsModal';
 import { DocumentsModal } from '../components/documents/DocumentsModal';
 import { AttachButtons, AttachmentList, useAttachments } from '../components/documents/Attachments';
@@ -50,6 +51,7 @@ export const CheckInRoomsScreen: React.FC = () => {
   const {
     todayArrivals,
     rooms,
+    bookings,
     availableRooms,
     checkInGuest,
     checkOutGuest,
@@ -166,7 +168,7 @@ export const CheckInRoomsScreen: React.FC = () => {
   const [paymentMode, setPaymentMode] = useState<'Cash' | 'UPI' | 'Card'>('UPI');
 
   // Status Filter Options
-  const statusFilters = ['ALL', 'available', 'occupied', 'cleaning', 'maintenance'];
+  const statusFilters = ['ALL', 'available', 'reserved', 'occupied', 'cleaning', 'maintenance'];
 
   // Hotel check-in / check-out times from Hotel Management settings (default 12 PM / 11 AM)
   const hotelCheckIn = formatClock(selectedHotel.checkInTime, '12:00 PM');
@@ -177,6 +179,16 @@ export const CheckInRoomsScreen: React.FC = () => {
     return rooms.filter((r) => r.hotelId === selectedHotel.id);
   }, [rooms, selectedHotel.id]);
 
+  // Rooms held today by advance / event bookings, and each room's next booking.
+  const reservedToday = useMemo(() => hotelService.getReservations(hotelRooms, bookings).byRoom, [hotelRooms, bookings]);
+  const upcomingByRoom = useMemo(() => hotelService.getUpcomingByRoom(hotelRooms, bookings), [hotelRooms, bookings]);
+  const bookingLabel = (b: Booking) =>
+    b.bookingType === 'event' && b.eventName ? `${b.eventName} (event)` : b.guestName;
+  const shortDate = (d: string) => {
+    const t = Date.parse(`${d}T00:00:00Z`);
+    return Number.isNaN(t) ? d : new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' }).format(new Date(t));
+  };
+
   const filteredRooms = useMemo(() => {
     return hotelRooms.filter((r) => {
       const matchesSearch =
@@ -184,11 +196,18 @@ export const CheckInRoomsScreen: React.FC = () => {
         r.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
         (r.currentGuestName && r.currentGuestName.toLowerCase().includes(searchQuery.toLowerCase()));
 
-      const matchesStatus = roomStatusFilter === 'ALL' || r.status === roomStatusFilter;
+      const isReserved = r.status === 'available' && reservedToday.has(r.id);
+      const matchesStatus =
+        roomStatusFilter === 'ALL' ||
+        (roomStatusFilter === 'reserved'
+          ? isReserved
+          : roomStatusFilter === 'available'
+          ? r.status === 'available' && !isReserved
+          : r.status === roomStatusFilter);
 
       return matchesSearch && matchesStatus;
     }).sort((a, b) => (a.floor ?? 1) - (b.floor ?? 1) || (parseInt(a.roomNumber, 10) || 0) - (parseInt(b.roomNumber, 10) || 0) || a.roomNumber.localeCompare(b.roomNumber));
-  }, [hotelRooms, searchQuery, roomStatusFilter]);
+  }, [hotelRooms, searchQuery, roomStatusFilter, reservedToday]);
 
   // Filtered arrivals & in-house stays for active hotel
   const filteredArrivals = useMemo(() => {
@@ -377,6 +396,34 @@ export const CheckInRoomsScreen: React.FC = () => {
 
   // --- Check-In Existing Arrival Handler ---
   const handleArrivalCheckIn = async (arrival: Booking) => {
+    // Group / event booking: check in all its rooms at once.
+    const group = arrival.roomIds && arrival.roomIds.length > 1 ? arrival.roomNumbers || [] : [];
+    if (group.length > 1) {
+      const who = arrival.eventName || arrival.guestName;
+      Alert.alert('Check In Group', `Check in ${who} to ${group.length} rooms?\n\n${group.join(', ')}`, [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Check In',
+          onPress: async () => {
+            const ok = await checkInGuest(arrival.id, '');
+            Alert.alert(
+              ok ? 'Check-In Complete' : 'Check-In Failed',
+              ok
+                ? `${who}: ${group.length} rooms are now occupied.`
+                : 'Some of these rooms may still have guests. Check them out first, or change this booking\'s rooms in Advance Booking.'
+            );
+          },
+        },
+      ]);
+      return;
+    }
+    if (!arrival.roomId && (arrival.totalRooms || 1) > 1) {
+      Alert.alert(
+        'Choose Rooms First',
+        `This booking needs ${arrival.totalRooms} rooms. Open Advance Booking, tap "Choose Rooms" on it, then check in here.`
+      );
+      return;
+    }
     // If room is already assigned and available, proceed with check-in
     if (arrival.roomId) {
       const isAvail = isRoomAvailable(arrival.roomId, arrival.checkInDate, arrival.checkOutDate, arrival.id);
@@ -456,6 +503,13 @@ export const CheckInRoomsScreen: React.FC = () => {
     }
   };
 
+  const checkoutRoomLabel =
+    activeCheckOutRoom
+      ? `Room ${activeCheckOutRoom.roomNumber}`
+      : activeCheckOutBooking?.roomNumbers && activeCheckOutBooking.roomNumbers.length
+      ? `Rooms ${activeCheckOutBooking.roomNumbers.join(', ')}`
+      : 'Room';
+
   // --- Check-out Modal Opener ---
   const openCheckOutModal = (booking: Booking) => {
     setActiveCheckOutBooking(booking);
@@ -505,9 +559,7 @@ export const CheckInRoomsScreen: React.FC = () => {
     setShowCheckOutModal(false);
     Alert.alert(
       'Checkout Settled & Room Marked for Cleaning',
-      `Payment of ${formatCurrency(folioCalc.balance)} recorded via ${paymentMode}.\n\nRoom ${
-        activeCheckOutRoom?.roomNumber || 'Assigned Room'
-      } is now set to CLEANING status. Manager can mark Available once sanitized.`
+      `Payment of ${formatCurrency(folioCalc.balance)} recorded via ${paymentMode}.\n\n${checkoutRoomLabel} ${(activeCheckOutBooking?.roomIds?.length || 0) > 1 ? 'are' : 'is'} now set to CLEANING status. Manager can mark Available once sanitized.`
     );
   };
 
@@ -610,6 +662,8 @@ export const CheckInRoomsScreen: React.FC = () => {
             ) : (
               filteredArrivals.map((arrival) => {
                 const isCheckedIn = arrival.status === 'checked_in';
+                const groupRooms = arrival.roomIds && arrival.roomIds.length > 1 ? arrival.roomNumbers || [] : [];
+                const isGroup = groupRooms.length > 1;
 
                 return (
                   <Card key={arrival.id} padding="lg" variant="elevated" style={styles.stayCard}>
@@ -630,9 +684,15 @@ export const CheckInRoomsScreen: React.FC = () => {
                           Check-In: {arrival.checkInDate}, {hotelCheckIn} • Check-Out: {arrival.checkOutDate}, {hotelCheckOut} ({arrival.nightsCount}N)
                         </Text>
                         <View style={styles.roomTagRow}>
-                          <Icon name="bed" size={14} color={arrival.roomNumber ? '#1E40AF' : '#DC2626'} />
-                          <Text style={[styles.roomBadgeText, { color: arrival.roomNumber ? '#1E40AF' : '#DC2626' }]}>
-                            {arrival.roomNumber ? `Assigned: Room ${arrival.roomNumber}` : 'Room NOT Assigned'}
+                          <Icon name="bed" size={14} color={arrival.roomNumber || isGroup ? '#1E40AF' : '#DC2626'} />
+                          <Text style={[styles.roomBadgeText, { color: arrival.roomNumber || isGroup ? '#1E40AF' : '#DC2626' }]}>
+                            {isGroup
+                              ? `Rooms (${groupRooms.length}): ${groupRooms.join(', ')}`
+                              : arrival.roomNumber
+                              ? `Assigned: Room ${arrival.roomNumber}`
+                              : (arrival.totalRooms || 1) > 1
+                              ? `${arrival.totalRooms} rooms needed • rooms not chosen yet`
+                              : 'Room NOT Assigned'}
                           </Text>
                         </View>
                       </View>
@@ -668,15 +728,17 @@ export const CheckInRoomsScreen: React.FC = () => {
                       </View>
 
                       <View style={styles.actionButtonGroup}>
-                        {/* Reassign Room Button */}
-                        <TouchableOpacity
-                          style={styles.reassignBtn}
-                          onPress={() => handleOpenReassignModal(arrival)}
-                        >
-                          <Text style={styles.reassignBtnText}>
-                            {arrival.roomNumber ? 'Reassign Room' : 'Assign Room'}
-                          </Text>
-                        </TouchableOpacity>
+                        {/* Reassign Room Button (single-room bookings; group rooms are changed in Advance Booking) */}
+                        {!isGroup && (arrival.totalRooms || 1) <= 1 ? (
+                          <TouchableOpacity
+                            style={styles.reassignBtn}
+                            onPress={() => handleOpenReassignModal(arrival)}
+                          >
+                            <Text style={styles.reassignBtnText}>
+                              {arrival.roomNumber ? 'Reassign Room' : 'Assign Room'}
+                            </Text>
+                          </TouchableOpacity>
+                        ) : null}
 
                         {isCheckedIn ? (
                           <Button
@@ -742,8 +804,12 @@ export const CheckInRoomsScreen: React.FC = () => {
               const isOccupied = room.status === 'occupied';
               const isCleaning = room.status === 'cleaning';
               const isMaint = room.status === 'maintenance';
+              const heldBy = isAvailable ? reservedToday.get(room.id) : undefined;
+              const nextBooking = upcomingByRoom.get(room.id);
 
-              const badgeVariant = isAvailable
+              const badgeVariant = heldBy
+                ? 'gold'
+                : isAvailable
                 ? 'success'
                 : isOccupied
                 ? 'primary'
@@ -767,7 +833,7 @@ export const CheckInRoomsScreen: React.FC = () => {
                     <View style={styles.roomDetails}>
                       <View style={styles.roomTitleRow}>
                         <Text style={styles.roomCat}>{room.category}</Text>
-                        <Badge label={room.status.toUpperCase()} variant={badgeVariant} size="sm" />
+                        <Badge label={heldBy ? 'RESERVED' : room.status.toUpperCase()} variant={badgeVariant} size="sm" />
                       </View>
                       <Text style={styles.roomPrice}>
                         {formatCurrency(room.ratePerNight)} / night • {floorLabel(room.floor)}
@@ -775,6 +841,16 @@ export const CheckInRoomsScreen: React.FC = () => {
                       {room.currentGuestName && (
                         <Text style={styles.inHouseGuest}>Current Guest: {room.currentGuestName}</Text>
                       )}
+                      {heldBy ? (
+                        <Text style={styles.reservedText}>
+                          Reserved today: {bookingLabel(heldBy)} • {shortDate(heldBy.checkInDate)} → {shortDate(heldBy.checkOutDate)}
+                        </Text>
+                      ) : null}
+                      {nextBooking ? (
+                        <Text style={styles.nextBookingText}>
+                          Next booking: {shortDate(nextBooking.checkInDate)} → {shortDate(nextBooking.checkOutDate)} • {bookingLabel(nextBooking)}
+                        </Text>
+                      ) : null}
                     </View>
                   </View>
 
@@ -1220,7 +1296,7 @@ export const CheckInRoomsScreen: React.FC = () => {
               <View>
                 <Text style={styles.modalTitle}>Check-Out & Final Bill</Text>
                 <Text style={styles.modalSub}>
-                  Room {activeCheckOutRoom?.roomNumber} • {activeCheckOutBooking?.guestName}
+                  {checkoutRoomLabel} • {activeCheckOutBooking?.guestName}
                 </Text>
               </View>
               <TouchableOpacity onPress={() => setShowCheckOutModal(false)}>
@@ -1653,6 +1729,8 @@ const styles = StyleSheet.create({
   },
   // Fixed height (not only maxHeight) so the form's ScrollView knows its size on the first
   // layout. With only maxHeight, Android could not scroll to the bottom until a re-render.
+  reservedText: { ...typography.caption, color: colors.goldDark, fontWeight: '700', marginTop: 2 },
+  nextBookingText: { ...typography.caption, color: colors.textSecondary, marginTop: 2 },
   floorHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',

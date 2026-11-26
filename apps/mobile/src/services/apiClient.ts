@@ -468,6 +468,17 @@ export class ApiClient {
     });
   }
 
+  /** Set the rooms held by a booking (advance / event bookings). */
+  public async setBookingRooms(
+    bookingId: string,
+    roomIds: string[]
+  ): Promise<{ success: boolean; roomIds: string[]; roomNumbers: string[]; allocatedRooms: number; requiredRooms: number; remainingRooms: number }> {
+    return this.request(`/bookings/${bookingId}/rooms`, {
+      method: 'PUT',
+      body: JSON.stringify({ roomIds }),
+    });
+  }
+
   /** Attach an old advance (saved without a staff member) to the right employee. */
   public async linkSalaryAdvance(advanceId: string, staffId: string): Promise<{ success: boolean }> {
     return this.request(`/salary-advances/${advanceId}/link`, {

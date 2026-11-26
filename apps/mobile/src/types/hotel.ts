@@ -123,6 +123,9 @@ export interface Booking {
   bookingType?: 'normal' | 'event';
   eventName?: string;
   totalRooms?: number;
+  /** Rooms this booking holds (group bookings: several; single bookings: [roomId]). */
+  roomIds?: string[];
+  roomNumbers?: string[];
   requiredRooms?: number;
   allocatedRooms?: number;
   remainingRooms?: number;
@@ -340,6 +343,8 @@ export interface DashboardKPIs {
   todayCheckOuts: number;
   todayBookings: number;
   occupancyPercentage: number;
+  /** Rooms held today by advance / event bookings that have not checked in yet. */
+  reservedRooms?: number;
 }
 
 export interface DailySummaryData {

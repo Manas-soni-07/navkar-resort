@@ -309,10 +309,12 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
   // Filtered operational subsets
   const todayStr = useMemo(() => hotelService.getTodayDateString(), []);
 
-  const availableRooms = useMemo(
-    () => rooms.filter((r) => r.status === 'available'),
-    [rooms]
-  );
+  // Free right now: not occupied / cleaning / under repair, and not held today by an
+  // advance or event booking.
+  const availableRooms = useMemo(() => {
+    const held = hotelService.getReservations(rooms, bookings, todayStr).byRoom;
+    return rooms.filter((r) => r.status === 'available' && !held.has(r.id));
+  }, [rooms, bookings, todayStr]);
 
   const todayArrivals = useMemo(
     () =>

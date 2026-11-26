@@ -29,6 +29,7 @@ import { Icon, IconName } from '../components/common/Icon';
 import { KPICard } from '../components/dashboard/KPICard';
 import { DashboardCalendar } from '../components/dashboard/DashboardCalendar';
 import { formatCurrency } from '../utils/formatters';
+import { hotelService } from '../services/hotelService';
 import { apiClient } from '../services/apiClient';
 import { ExportGuestsModal } from '../components/documents/ExportGuestsModal';
 
@@ -90,11 +91,9 @@ export const AdminDashboardScreen: React.FC = () => {
   const metrics = useMemo(() => {
     const totalHotels = isAll ? hotels.length : 1;
     // Exactly 70 for Navkar Palace, 15 for The Villa, 85 for Consolidated
-    const totalRooms = targetRooms.length;
-    const occupiedRooms = targetRooms.filter((r) => r.status === 'occupied').length;
-    const cleaningRooms = targetRooms.filter((r) => r.status === 'cleaning').length;
-    const maintenanceRooms = targetRooms.filter((r) => r.status === 'maintenance').length;
-    const availableRooms = Math.max(0, totalRooms - (occupiedRooms + cleaningRooms + maintenanceRooms));
+    // Available = free now and not held today by an advance / event booking.
+    const { totalRooms, occupiedRooms, cleaningRooms, maintenanceRooms, availableRooms, reservedRooms, reservedNotChosen } =
+      hotelService.getRoomCountsToday(targetRooms, targetBookings);
 
     // Today's Check-ins: Actual check-in events scheduled/performed for today's date
     const todayCheckIns = targetBookings.filter(
@@ -127,6 +126,8 @@ export const AdminDashboardScreen: React.FC = () => {
       occupiedRooms,
       cleaningRooms,
       maintenanceRooms,
+      reservedRooms,
+      reservedNotChosen,
       todayCheckIns,
       todayCheckOuts,
       todayBookings,
@@ -407,7 +408,19 @@ export const AdminDashboardScreen: React.FC = () => {
                   value={metrics.availableRooms.toString()}
                   icon="check-circle"
                   accentColor={colors.success}
-                  subtitle="Vacant & Ready"
+                  subtitle="Vacant & not reserved"
+                  onPress={() => navigate('rooms')}
+                />
+              </View>
+
+              {/* Reserved today by advance / event bookings */}
+              <View style={styles.kpiCol}>
+                <KPICard
+                  title="Reserved Today"
+                  value={metrics.reservedRooms.toString()}
+                  icon="calendar"
+                  accentColor="#B45309"
+                  subtitle={metrics.reservedNotChosen > 0 ? `${metrics.reservedNotChosen} not yet given rooms` : 'Advance & event bookings'}
                   onPress={() => navigate('rooms')}
                 />
               </View>
