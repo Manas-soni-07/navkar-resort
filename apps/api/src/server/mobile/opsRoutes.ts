@@ -19,6 +19,9 @@ import type { MobileContext } from './context';
 
 const STATUSES = new Set(['present', 'late', 'half_day', 'absent', 'on_leave']);
 
+/** A staff member can take at most this many salary advances in one month. */
+export const MAX_ADVANCES_PER_MONTH = 3;
+
 /** Today's date in India as YYYY-MM-DD. */
 export function istToday(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(
@@ -91,6 +94,23 @@ export function registerOpsRoutes(router: MobileRouter, ctx: MobileContext) {
     if (!staff.length) return res.status(404).json({ error: 'Staff member not found.' });
     const s = staff[0];
     const name = s.fullName || `${s.firstName || ''} ${s.lastName || ''}`.trim() || 'Staff Member';
+
+    // Client rule (26 Nov 2026): at most MAX_ADVANCES_PER_MONTH advances per staff member per month.
+    const month = advanceDate.slice(0, 7);
+    const [taken] = (await pool.query(
+      `SELECT COUNT(*) AS n FROM staff_advances
+        WHERE staffId = ? AND DATE_FORMAT(COALESCE(advanceDate, requestDate), '%Y-%m') = ?`,
+      [s.id, month]
+    )) as any;
+    if (Number(taken[0]?.n || 0) >= MAX_ADVANCES_PER_MONTH) {
+      const label = new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(
+        new Date(`${month}-01T00:00:00Z`)
+      );
+      return res.status(409).json({
+        error: `${name} has already taken ${MAX_ADVANCES_PER_MONTH} advances in ${label}. No more than ${MAX_ADVANCES_PER_MONTH} advances are allowed in a month.`,
+      });
+    }
+
     const id = `adv-${Date.now()}`;
     await pool.query(
       `INSERT INTO staff_advances

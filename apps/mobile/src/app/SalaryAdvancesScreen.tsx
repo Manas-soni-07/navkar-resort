@@ -109,6 +109,16 @@ export const SalaryAdvancesScreen: React.FC = () => {
   const formSalary = selectedStaff?.monthlySalary || 0;
   const formPending = selectedStaff ? pendingByStaff.get(selectedStaff.id) || 0 : 0;
   const formPayable = formSalary - formPending - formAmount;
+  // Client rule: at most MAX_ADVANCES_PER_MONTH advances per staff member per month (the server enforces it too).
+  const MAX_ADVANCES_PER_MONTH = 3;
+  const formMonth = advanceDate.slice(0, 7);
+  const formMonthLabel = /^\d{4}-\d{2}$/.test(formMonth)
+    ? new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(new Date(`${formMonth}-01T00:00:00Z`))
+    : 'this month';
+  const advancesThisMonth = selectedStaff
+    ? advances.filter((a) => a.staffId === selectedStaff.id && (a.advanceDate || '').slice(0, 7) === formMonth).length
+    : 0;
+  const limitReached = advancesThisMonth >= MAX_ADVANCES_PER_MONTH;
 
   const handleCreateAdvance = async () => {
     if (!selectedStaff) {
@@ -117,6 +127,13 @@ export const SalaryAdvancesScreen: React.FC = () => {
     }
     if (formAmount <= 0) {
       Alert.alert('Required Field', 'Enter the advance amount.');
+      return;
+    }
+    if (limitReached) {
+      Alert.alert(
+        'Advance Limit Reached',
+        `${selectedStaff.fullName} has already taken ${advancesThisMonth} advances in ${formMonthLabel}. No more than ${MAX_ADVANCES_PER_MONTH} advances are allowed in a month.`
+      );
       return;
     }
     const save = async () => {
@@ -487,6 +504,20 @@ export const SalaryAdvancesScreen: React.FC = () => {
               {selectedStaff ? (
                 <View style={styles.salaryBox}>
                   <View style={styles.infoRow}>
+                    <Text style={styles.infoLabel}>Advances in {formMonthLabel}:</Text>
+                    <Text style={[styles.infoValStrong, limitReached && { color: colors.error }]}>
+                      {advancesThisMonth} of {MAX_ADVANCES_PER_MONTH}
+                    </Text>
+                  </View>
+                  {limitReached ? (
+                    <View style={styles.unlinkedBox}>
+                      <Icon name="alert-triangle" size={14} color={colors.error} />
+                      <Text style={[styles.unlinkedText, { color: colors.error }]}>
+                        Limit reached: no more than {MAX_ADVANCES_PER_MONTH} advances are allowed in a month.
+                      </Text>
+                    </View>
+                  ) : null}
+                  <View style={styles.infoRow}>
                     <Text style={styles.infoLabel}>Monthly Salary:</Text>
                     <Text style={styles.infoValStrong}>{formatCurrency(formSalary)}</Text>
                   </View>
@@ -537,7 +568,7 @@ export const SalaryAdvancesScreen: React.FC = () => {
                 title="Record & Disburse Advance"
                 onPress={handleCreateAdvance}
                 loading={saving}
-                disabled={saving}
+                disabled={saving || limitReached}
                 variant="primary"
                 size="lg"
                 style={styles.modalSaveBtn}
