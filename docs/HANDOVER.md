@@ -2,12 +2,12 @@
 
 _Hotel check-in software for THE VILLA and NAVKAR PALACE & RESORT_
 
-_Prepared 27 Nov 2026 - app version 1.8.1 - for Manas Soni (and his AI assistant)_
+_Prepared 27 Nov 2026, updated 3 Dec 2026 - app version 1.8.2 - for Manas Soni (and his AI assistant)_
 
 
 ## 0. Read this first
 
-This document hands the whole Guest Book project to Manas. It is written so that it can be pasted into an AI assistant (Gemini) as project context. Section 15 has a ready-made prompt. Everything here describes the code as of commit `b37dfc9` (version 1.8.1).
+This document hands the whole Guest Book project to Manas. It is written so that it can be pasted into an AI assistant (Gemini) as project context. Section 15 has a ready-made prompt. Everything here describes the code as of version 1.8.2 (3 Dec 2026).
 
 > **Note:** No passwords, API keys or secrets are written in this document. Section 9 lists which secrets exist and where they live; get the values from Srinjay or from the Vercel project settings, never from chat or from Git.
 
@@ -194,6 +194,8 @@ Admin-only (policy.ts): `POST /hotels`, `PUT /hotels/:id`, `/managers/*`, `GET /
 - **Advance and event bookings hold real rooms.** The server auto-picks them (preferring the chosen room type), or staff pick them in `RoomPickerModal`. Those rooms are blocked for the dates. A walk-in into a held room gets 409. Cancelling releases them.
 - **Dashboard**: 'Available' = free now minus rooms reserved today. 'Reserved Today' counts held rooms, plus rooms of old bookings that have a count but no rooms yet.
 - **Group check-in** marks all of a booking's rooms OCCUPIED with the event or guest name. Check-out sends them all to CLEANING.
+- **Walk-in for several rooms**: when 'Number of Rooms' is N > 1, staff pick N rooms (or tap Auto-pick). The app sends `roomIds`. The server holds all of them, checks them all in, and makes one bill listing every room number.
+- **Showing a booking's rooms**: always use `bookingRoomsLabel()` from `utils/formatters.ts` ('Room 6', '2 Rooms: 6, 7', '60 Rooms (not chosen yet)'), never `booking.roomNumber` alone. Use `roomNoLabel()` for bills.
 - **Attendance** is per date (IST). Today plus any past day can be marked; future days cannot. Taps update instantly and save in the background. `staff.status` changes only for today.
 - **Salary advances**: each must name a staff member. At most **3 per staff member per calendar month**. Unpaid advances are deducted in that month's payroll. Payroll counts unmarked attendance days as present.
 - **Check-in 12:00 PM / check-out 11:00 AM** come from hotel settings (`checkInTime`/`checkOutTime`) and are shown on stays and bookings.
@@ -331,7 +333,7 @@ Local secret files (all git-ignored): `apps/api/.env.local` (main), `.env.tidb.l
 
 ## 14. Current status and open items (27 Nov 2026)
 
-- **Unpushed commits**: the local repo was 5 commits ahead of GitHub (v1.7.0 to v1.8.1). Push them so Vercel serves the matching server. The latest APK is `dist/GuestBook-v1.8.1.apk`.
+- **Unpushed commits**: as of 3 Dec 2026 GitHub (and so the live server) was still at the 24 Nov version (v1.5.0 server), while the app had moved on to v1.8.2. Push `main` so Vercel serves the matching server; until then room counts, room blocking, attendance by date and staff-linked advances do not work on phones. The latest APK is `dist/GuestBook-v1.8.2.apk`.
 - **Existing advance or event bookings made before v1.8.0** (for example 'Soni family', 20 rooms) have no rooms yet. Open each one and use Choose Rooms, then Auto-pick, then Save.
 - **4 old salary advances are not linked to staff** (Deepesh, two 'Ramesh', one 'Staff Member'). Use 'Link to Staff' or payroll will never deduct them.
 - **Test data in the live database**: hotel 'Illegal Hotel', staff 'Illegal Staff' (x2), 'Tt5tt', and several test bookings. Clean up only with the owner's OK (backup first).
@@ -387,5 +389,6 @@ why, then give complete code for each changed part.
 | 1.7.1 | Walk-in popup sized from the screen height (old-architecture scroll bug) |
 | 1.8.0 | Advance/event bookings hold real rooms (picker, auto-pick, double-booking guard, Reserved Today, RESERVED badges, group check-in/out) |
 | 1.8.1 | Maximum 3 salary advances per staff member per month |
+| 1.8.2 | Walk-in for several rooms (pick or auto-pick N rooms, all checked in, one bill). Room count and room numbers on the calendar card, dashboard lists, bills and ID-document titles. Export: room numbers for multi-room bookings, No. of Rooms on by default, nights from the dates. Walk-in no longer pre-selects a reserved room |
 
 Older design documents (docs/PROJECT_ARCHITECTURE.md, API_STRUCTURE.md, DATABASE_DESIGN.md, AUDIT_REPORT.md) describe the earlier web API and the first audit. Where they disagree with this guide, this guide and the code win. The README's 'Run locally' section still shows the old mobile API path `/api`; the correct path is `/api/m`.

@@ -1375,7 +1375,7 @@ router.get('/folios', async (req, res) => {
         invoiceNumber: inv.invoiceNumber,
         bookingId: inv.bookingId,
         guestName: inv.guestName || 'Guest',
-        roomNumber: inv.roomNumber || '101',
+        roomNumber: inv.roomNumber || '-',
         status: isSettled ? 'settled' : 'open',
         items,
         subtotal: parseFloat(inv.subtotal || total * 0.85),

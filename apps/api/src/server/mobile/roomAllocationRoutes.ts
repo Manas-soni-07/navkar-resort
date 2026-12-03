@@ -18,7 +18,7 @@
  */
 import pool from './db';
 import legacyRoutes from './legacyRoutes';
-import { MobileRouter, type MobileRequest, type MobileResponse } from './router';
+import { MobileRouter, createResponse, type MobileRequest, type MobileResponse } from './router';
 import type { MobileContext } from './context';
 import { istToday } from './opsRoutes';
 
@@ -121,6 +121,24 @@ async function saveBookingRooms(b: any, rooms: FreeRoom[] | { id: string; roomNu
     );
   }
   return ids;
+}
+
+/** Mark every room of a checked-in group booking occupied and put the room numbers on its bill. */
+async function occupyGroupRooms(b: any, rooms: { id: string; roomNumber: string }[]) {
+  if (!rooms.length) return;
+  const name = b.bookingType === 'event' && b.eventName ? b.eventName : b.guestName;
+  await pool.query(
+    `UPDATE rooms SET status = 'OCCUPIED', housekeepingStatus = 'clean', currentGuestName = ?, currentBookingId = ?, updatedAt = NOW()
+      WHERE id IN (${rooms.map(() => '?').join(',')})`,
+    [name, b.id, ...rooms.map((r) => r.id)]
+  );
+  const numbers = rooms
+    .map((r) => String(r.roomNumber))
+    .sort((x, y) => (parseInt(x, 10) || 0) - (parseInt(y, 10) || 0) || x.localeCompare(y));
+  await pool.query(`UPDATE invoices SET roomNumber = ? WHERE bookingId = ? AND (roomNumber IS NULL OR roomNumber = '')`, [
+    numbers.join(', '),
+    b.id,
+  ]);
 }
 
 async function loadBooking(id: string) {
@@ -231,11 +249,15 @@ export function registerRoomAllocationRoutes(router: MobileRouter, _ctx: MobileC
     }
 
     // Let the ported handler create the booking (guest record, codes, amounts), then attach rooms.
+    // A walk-in for several rooms is created as confirmed and then checked in through the same
+    // path as the Arrivals screen, so it gets one bill and every room becomes occupied.
     const n = picked.length;
+    const wantsCheckIn = String(body.status || '').toLowerCase() === 'checked_in';
     req.body = {
       ...body,
       roomIds: undefined,
       autoAssignRooms: undefined,
+      status: n > 1 && wantsCheckIn ? 'confirmed' : body.status,
       roomId: n === 1 ? picked[0].id : undefined,
       roomNumber: n === 1 ? picked[0].roomNumber : undefined,
       totalRooms: n,
@@ -246,11 +268,27 @@ export function registerRoomAllocationRoutes(router: MobileRouter, _ctx: MobileC
     const created: any = res.body;
     if (res.statusCode >= 300 || !created?.id) return;
 
+    let folioId: string | undefined = created.folioId;
     if (n > 1) {
       const b = await loadBooking(created.id);
       if (b) await saveBookingRooms(b, picked);
+      if (b && wantsCheckIn) {
+        const ciPath = `/bookings/${created.id}/checkin`;
+        const ciReq: MobileRequest = { ...req, method: 'PATCH', path: ciPath, params: { id: created.id }, body: {} };
+        const ciRes = createResponse();
+        await runLegacy('PATCH', ciPath, ciReq, ciRes);
+        if (ciRes.statusCode >= 300) {
+          return res.status(500).json({
+            error: 'The booking was saved but check-in did not finish. Open Arrivals and tap Check-In for this guest.',
+            id: created.id,
+          });
+        }
+        await occupyGroupRooms(b, picked);
+        const [inv] = (await pool.query('SELECT id FROM invoices WHERE bookingId = ? LIMIT 1', [created.id])) as any;
+        folioId = inv[0]?.id;
+      }
     }
-    res.status(201).json({ ...created, roomIds: picked.map((r) => r.id), roomNumbers: picked.map((r) => r.roomNumber) });
+    res.status(201).json({ ...created, folioId, roomIds: picked.map((r) => r.id), roomNumbers: picked.map((r) => r.roomNumber) });
   });
 
   router.post('/bookings/walk-in', async (req, res) => {
@@ -339,14 +377,7 @@ export function registerRoomAllocationRoutes(router: MobileRouter, _ctx: MobileC
       if (conflict) return res.status(409).json({ error: conflict });
     }
     await runLegacy('PATCH', req.path, req, res);
-    if (res.statusCode < 300 && group.length) {
-      const name = b.bookingType === 'event' && b.eventName ? b.eventName : b.guestName;
-      await pool.query(
-        `UPDATE rooms SET status = 'OCCUPIED', housekeepingStatus = 'clean', currentGuestName = ?, currentBookingId = ?, updatedAt = NOW()
-          WHERE id IN (${group.map(() => '?').join(',')})`,
-        [name, b.id, ...group.map((r: any) => r.id)]
-      );
-    }
+    if (res.statusCode < 300 && group.length) await occupyGroupRooms(b, group);
   });
 
   router.patch('/bookings/:id/checkout', async (req, res) => {

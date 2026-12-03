@@ -20,7 +20,7 @@ import { Input } from '../components/common/Input';
 import { Badge } from '../components/common/Badge';
 import { Icon } from '../components/common/Icon';
 import { Button } from '../components/common/Button';
-import { formatCurrency } from '../utils/formatters';
+import { formatCurrency, roomNoLabel } from '../utils/formatters';
 import { ChargeCategory, FolioStatus } from '../types/hotel';
 
 export const BillingFoliosScreen: React.FC = () => {
@@ -94,7 +94,7 @@ export const BillingFoliosScreen: React.FC = () => {
       const matchesSearch =
         f.guestName.toLowerCase().includes(searchQuery.toLowerCase()) ||
         f.invoiceNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        f.roomNumber.includes(searchQuery);
+        (f.roomNumber || '').includes(searchQuery);
 
       // Status match
       const matchesStatus = selectedStatus === 'ALL' || f.status === selectedStatus;
@@ -336,7 +336,7 @@ Thank you for staying at ${hName}!`;
                 <View style={styles.cardHeaderLeft}>
                   <Text style={styles.guestName}>{folio.guestName}</Text>
                   <Text style={styles.invoiceCode}>
-                    {folio.invoiceNumber} • Room {folio.roomNumber}
+                    {folio.invoiceNumber} • {roomNoLabel(folio.roomNumber)}
                   </Text>
                 </View>
                 <View style={styles.cardHeaderRight}>
@@ -511,7 +511,7 @@ Thank you for staying at ${hName}!`;
             {folioBeingSettled && (
               <View style={{ padding: spacing.md }}>
                 <Text style={styles.settleGuestText}>
-                  Guest: <Text style={{ fontWeight: '700' }}>{folioBeingSettled.guestName}</Text> (Room {folioBeingSettled.roomNumber})
+                  Guest: <Text style={{ fontWeight: '700' }}>{folioBeingSettled.guestName}</Text> ({roomNoLabel(folioBeingSettled.roomNumber)})
                 </Text>
                 <Text style={styles.settleBalanceText}>
                   Balance Due: <Text style={{ color: '#059669', fontWeight: '800' }}>₹ {folioBeingSettled.balanceDue.toLocaleString('en-IN')}</Text>
@@ -571,7 +571,7 @@ Thank you for staying at ${hName}!`;
               <View>
                 <View style={styles.receiptMetaRow}>
                   <Text style={styles.receiptMetaText}>Invoice: {receiptFolio.invoiceNumber}</Text>
-                  <Text style={styles.receiptMetaText}>Room: {receiptFolio.roomNumber}</Text>
+                  <Text style={styles.receiptMetaText}>{roomNoLabel(receiptFolio.roomNumber)}</Text>
                 </View>
                 <Text style={styles.receiptGuest}>Guest: {receiptFolio.guestName}</Text>
 

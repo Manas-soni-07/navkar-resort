@@ -108,3 +108,23 @@ export const formatClock = (t?: string | null, fallback = ''): string => {
   h = h % 12 || 12;
   return `${h}:${min} ${suffix}`;
 };
+
+type RoomHolder = { roomNumber?: string; roomNumbers?: string[]; totalRooms?: number; allocatedRooms?: number };
+
+/** How many rooms a booking holds (chosen rooms, or the number booked if not chosen yet). */
+export const bookingRoomCount = (b: RoomHolder): number =>
+  Math.max(b.roomNumbers?.length || (b.roomNumber ? 1 : 0), b.totalRooms || b.allocatedRooms || 1);
+
+/** 'Room 6' | '2 Rooms: 6, 7' | '60 Rooms (not chosen yet)' | 'Room not assigned' */
+export const bookingRoomsLabel = (b: RoomHolder, max = 8): string => {
+  const nums = b.roomNumbers && b.roomNumbers.length ? b.roomNumbers : b.roomNumber ? [b.roomNumber] : [];
+  const count = bookingRoomCount(b);
+  if (!nums.length) return count > 1 ? `${count} Rooms (not chosen yet)` : 'Room not assigned';
+  const list = nums.length <= max ? nums.join(', ') : `${nums.slice(0, max).join(', ')} +${nums.length - max} more`;
+  if (count === 1) return `Room ${list}`;
+  return nums.length < count ? `${count} Rooms: ${list} (${count - nums.length} not chosen)` : `${count} Rooms: ${list}`;
+};
+
+/** Room label for a bill: 'Room 6' or 'Rooms 6, 7'. */
+export const roomNoLabel = (n?: string | null): string =>
+  !n || n === '-' ? 'Room -' : n.includes(',') ? `Rooms ${n}` : `Room ${n}`;

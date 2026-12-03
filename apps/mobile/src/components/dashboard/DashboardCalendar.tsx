@@ -11,6 +11,7 @@ import {
 import { Booking, Room } from '../../types/hotel';
 import { colors } from '../../theme/colors';
 import { Icon } from '../common/Icon';
+import { bookingRoomsLabel, bookingRoomCount } from '../../utils/formatters';
 
 interface DashboardCalendarProps {
   hotelId: string;
@@ -475,12 +476,14 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                       {/* Clickable Room Chip */}
                       <TouchableOpacity
                         style={styles.roomChip}
-                        onPress={() => handleRoomClick(b.roomNumber, b.roomId)}
+                        onPress={() =>
+                          bookingRoomCount(b) > 1 ? handleBookingClick(b) : handleRoomClick(b.roomNumber, b.roomId)
+                        }
                         activeOpacity={0.8}
                       >
                         <Icon name="bed" size={14} color={colors.primaryNavy} />
                         <Text style={styles.roomChipText}>
-                          Room {b.roomNumber || 'TBD'}
+                          {bookingRoomsLabel(b, 6)}
                         </Text>
                       </TouchableOpacity>
 
@@ -563,9 +566,11 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                     <Text style={styles.modalFieldValue}>{activeModalBooking.guestPhone}</Text>
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.modalFieldLabel}>Room Assigned</Text>
+                    <Text style={styles.modalFieldLabel}>
+                      {bookingRoomCount(activeModalBooking) > 1 ? `Rooms (${bookingRoomCount(activeModalBooking)})` : 'Room Assigned'}
+                    </Text>
                     <Text style={[styles.modalFieldValue, { color: colors.primaryNavy, fontWeight: '700' }]}>
-                      Room {activeModalBooking.roomNumber || 'Not Assigned'}
+                      {bookingRoomsLabel(activeModalBooking, 40)}
                     </Text>
                   </View>
                 </View>

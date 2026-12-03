@@ -28,7 +28,7 @@ import { Badge } from '../components/common/Badge';
 import { Icon, IconName } from '../components/common/Icon';
 import { KPICard } from '../components/dashboard/KPICard';
 import { DashboardCalendar } from '../components/dashboard/DashboardCalendar';
-import { formatCurrency } from '../utils/formatters';
+import { formatCurrency, bookingRoomsLabel } from '../utils/formatters';
 import { hotelService } from '../services/hotelService';
 import { apiClient } from '../services/apiClient';
 import { ExportGuestsModal } from '../components/documents/ExportGuestsModal';
@@ -569,7 +569,7 @@ export const AdminDashboardScreen: React.FC = () => {
                     <View style={styles.opsItemInfo}>
                       <Text style={styles.opsItemTitle}>{item.guestName}</Text>
                       <Text style={styles.opsItemSub}>
-                        Room {item.roomNumber || 'TBD'} • {item.guestPhone} • {item.numberOfGuests} Guests
+                        {bookingRoomsLabel(item, 4)} • {item.guestPhone} • {item.numberOfGuests} {item.numberOfGuests === 1 ? 'Guest' : 'Guests'}
                       </Text>
                     </View>
                     <Badge label={item.status.toUpperCase()} variant="success" size="sm" />
@@ -590,7 +590,7 @@ export const AdminDashboardScreen: React.FC = () => {
                     <View style={styles.opsItemInfo}>
                       <Text style={styles.opsItemTitle}>{item.guestName}</Text>
                       <Text style={styles.opsItemSub}>
-                        Room {item.roomNumber || 'TBD'} • {item.guestPhone} • Total ₹{item.totalAmount.toLocaleString('en-IN')}
+                        {bookingRoomsLabel(item, 4)} • {item.guestPhone} • Total ₹{item.totalAmount.toLocaleString('en-IN')}
                       </Text>
                     </View>
                     <Badge label={item.paymentStatus === 'paid' ? 'PAID' : 'DUE'} variant={item.paymentStatus === 'paid' ? 'success' : 'warning'} size="sm" />
@@ -608,7 +608,7 @@ export const AdminDashboardScreen: React.FC = () => {
                   <View style={styles.opsItemInfo}>
                     <Text style={styles.opsItemTitle}>{item.guestName} ({item.bookingReference})</Text>
                     <Text style={styles.opsItemSub}>
-                      {item.checkInDate} to {item.checkOutDate} • Room {item.roomNumber || 'TBD'}
+                      {item.checkInDate} to {item.checkOutDate} • {bookingRoomsLabel(item, 4)}
                     </Text>
                   </View>
                   <Badge label={item.status.toUpperCase()} variant="primary" size="sm" />

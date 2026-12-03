@@ -32,7 +32,7 @@ import { Input } from '../components/common/Input';
 import { Badge } from '../components/common/Badge';
 import { Icon } from '../components/common/Icon';
 import { Button } from '../components/common/Button';
-import { formatCurrency, floorLabel, formatClock } from '../utils/formatters';
+import { formatCurrency, floorLabel, formatClock, bookingRoomsLabel } from '../utils/formatters';
 import { Room, Booking, IdProofType } from '../types/hotel';
 import { apiClient } from '../services/apiClient';
 import { hotelService } from '../services/hotelService';
@@ -111,7 +111,7 @@ export const CheckInRoomsScreen: React.FC = () => {
   const [walkInCheckInDate, setWalkInCheckInDate] = useState(todayStr);
   const [walkInCheckOutDate, setWalkInCheckOutDate] = useState(tomorrowStr);
   const [walkInRoomType, setWalkInRoomType] = useState('Deluxe Room');
-  const [walkInRoomId, setWalkInRoomId] = useState('');
+  const [walkInRoomIds, setWalkInRoomIds] = useState<string[]>([]);
   const [walkInRoomsCount, setWalkInRoomsCount] = useState('1');
   const [walkInAdvance, setWalkInAdvance] = useState('2500');
   const [walkInTotalAmount, setWalkInTotalAmount] = useState('2500');
@@ -238,10 +238,16 @@ export const CheckInRoomsScreen: React.FC = () => {
     });
   }, [hotelRooms, walkInCheckInDate, walkInCheckOutDate, isRoomAvailable]);
 
-  // Selected room details for Walk-In
-  const selectedWalkInRoom = useMemo(() => {
-    return hotelRooms.find((r) => r.id === walkInRoomId);
-  }, [hotelRooms, walkInRoomId]);
+  // Rooms chosen for the walk-in (one guest can take several rooms).
+  const walkInRoomsWanted = Math.max(1, parseInt(walkInRoomsCount, 10) || 1);
+  const selectedWalkInRooms = useMemo(
+    () => walkInRoomIds.map((id) => hotelRooms.find((r) => r.id === id)).filter((r): r is Room => !!r),
+    [hotelRooms, walkInRoomIds]
+  );
+  const selectedWalkInRoom = selectedWalkInRooms[0];
+  const walkInRoomsReady = selectedWalkInRooms.length === walkInRoomsWanted;
+  const walkInRoomNumbers = selectedWalkInRooms.map((r) => r.roomNumber).join(', ');
+  const walkInRateSum = selectedWalkInRooms.reduce((sum, r) => sum + (r.ratePerNight || 0), 0);
 
   // Nights count calculation for Walk-In
   const walkInNights = useMemo(() => {
@@ -255,18 +261,65 @@ export const CheckInRoomsScreen: React.FC = () => {
     }
   }, [walkInCheckInDate, walkInCheckOutDate]);
 
-  // Handle selecting a room in Walk-In
+  // Tap a room: for 1 room it switches the choice; for more rooms it adds / removes rooms.
   const handleSelectWalkInRoom = (room: Room) => {
-    setWalkInRoomId(room.id);
-    setWalkInRoomType(room.category);
-    const calculatedTotal = room.ratePerNight * walkInNights * (parseInt(walkInRoomsCount, 10) || 1);
-    setWalkInTotalAmount(calculatedTotal.toString());
-    setWalkInAdvance(calculatedTotal.toString());
+    if (walkInRoomsWanted <= 1) {
+      setWalkInRoomIds([room.id]);
+      return;
+    }
+    if (walkInRoomIds.includes(room.id)) {
+      setWalkInRoomIds(walkInRoomIds.filter((id) => id !== room.id));
+      return;
+    }
+    if (walkInRoomIds.length >= walkInRoomsWanted) {
+      Alert.alert(
+        'Rooms Already Chosen',
+        `${walkInRoomsWanted} rooms are already selected. Tap a selected room to remove it, or increase "Number of Rooms".`
+      );
+      return;
+    }
+    setWalkInRoomIds([...walkInRoomIds, room.id]);
   };
+
+  // Fill the remaining rooms with free ones (same room type first).
+  const handleAutoPickWalkInRooms = () => {
+    const need = walkInRoomsWanted - walkInRoomIds.length;
+    if (need <= 0) return;
+    const prefer = selectedWalkInRooms[0]?.category;
+    const free = availableRoomsForWalkIn.filter((r) => !walkInRoomIds.includes(r.id));
+    const ordered = [...free.filter((r) => r.category === prefer), ...free.filter((r) => r.category !== prefer)];
+    if (ordered.length < need) {
+      Alert.alert('Not Enough Rooms', `Only ${ordered.length} more ${ordered.length === 1 ? 'room is' : 'rooms are'} free for these dates.`);
+    }
+    setWalkInRoomIds([...walkInRoomIds, ...ordered.slice(0, need).map((r) => r.id)]);
+  };
+
+  // "Number of Rooms" changed: drop selections beyond the new number.
+  const handleWalkInRoomsCountChange = (text: string) => {
+    setWalkInRoomsCount(text);
+    const n = parseInt(text, 10);
+    if (n >= 1 && walkInRoomIds.length > n) setWalkInRoomIds(walkInRoomIds.slice(0, n));
+  };
+
+  // Keep only rooms that are still free for the chosen dates.
+  useEffect(() => {
+    const free = new Set(availableRoomsForWalkIn.map((r) => r.id));
+    setWalkInRoomIds((ids) => (ids.every((id) => free.has(id)) ? ids : ids.filter((id) => free.has(id))));
+  }, [availableRoomsForWalkIn, walkInRoomIds]);
+
+  // Total = each chosen room's rate x nights; room type = the chosen rooms' types.
+  useEffect(() => {
+    if (!showWalkInModal || selectedWalkInRooms.length === 0) return;
+    const total = walkInRateSum * walkInNights;
+    setWalkInTotalAmount(String(total));
+    setWalkInAdvance(String(total));
+    setWalkInRoomType([...new Set(selectedWalkInRooms.map((r) => r.category))].join(' + '));
+  }, [selectedWalkInRooms, walkInRateSum, walkInNights, showWalkInModal]);
 
   // Open Walk-in Modal with fresh defaults
   const handleOpenWalkIn = () => {
-    const firstAvail = availableRoomsForWalkIn[0] || hotelRooms.find((r) => r.status === 'available');
+    // Only a room that is really free for today/tomorrow (not one held by an advance booking).
+    const firstAvail = availableRoomsForWalkIn[0];
     setWalkInGuestName('');
     setWalkInPhone('+91 ');
     setWalkInGuestsCount('2');
@@ -282,12 +335,12 @@ export const CheckInRoomsScreen: React.FC = () => {
     walkInDocs.clear();
 
     if (firstAvail) {
-      setWalkInRoomId(firstAvail.id);
+      setWalkInRoomIds([firstAvail.id]);
       setWalkInRoomType(firstAvail.category);
       setWalkInTotalAmount(firstAvail.ratePerNight.toString());
       setWalkInAdvance(firstAvail.ratePerNight.toString());
     } else {
-      setWalkInRoomId('');
+      setWalkInRoomIds([]);
       setWalkInTotalAmount('2500');
       setWalkInAdvance('2500');
     }
@@ -306,26 +359,30 @@ export const CheckInRoomsScreen: React.FC = () => {
       return;
     }
 
-    // MANDATE 3: Do not allow check-in without a valid room assignment
-    if (!walkInRoomId || !selectedWalkInRoom) {
+    // MANDATE 3: Do not allow check-in without a valid room assignment (every requested room chosen)
+    if (!selectedWalkInRoom || !walkInRoomsReady) {
       Alert.alert(
         'Room Selection Required',
-        'Please select a valid vacant room number before completing check-in.'
+        walkInRoomsWanted > 1
+          ? `Please choose ${walkInRoomsWanted} rooms (${selectedWalkInRooms.length} chosen so far), or use Auto-pick.`
+          : 'Please select a valid vacant room number before completing check-in.'
       );
       return;
     }
 
     // MANDATE 3: Prevent assigning the same room to overlapping bookings
-    const isAvail = isRoomAvailable(walkInRoomId, walkInCheckInDate, walkInCheckOutDate);
-    if (!isAvail) {
+    const taken = selectedWalkInRooms.filter((r) => !isRoomAvailable(r.id, walkInCheckInDate, walkInCheckOutDate));
+    if (taken.length) {
       Alert.alert(
         'Room Not Available',
-        `Room ${selectedWalkInRoom.roomNumber} is already reserved or occupied during ${walkInCheckInDate} to ${walkInCheckOutDate}. Please select another room.`
+        `Room ${taken.map((r) => r.roomNumber).join(', ')} is already reserved or occupied during ${walkInCheckInDate} to ${walkInCheckOutDate}. Please select another room.`
       );
       return;
     }
 
-    const totalAmt = parseFloat(walkInTotalAmount) || (selectedWalkInRoom.ratePerNight * walkInNights);
+    const isMultiRoom = selectedWalkInRooms.length > 1;
+    const roomsText = isMultiRoom ? `Rooms ${walkInRoomNumbers}` : `Room ${selectedWalkInRoom.roomNumber}`;
+    const totalAmt = parseFloat(walkInTotalAmount) || walkInRateSum * walkInNights;
     const advanceAmt = parseFloat(walkInAdvance) || 0;
     const payStatus: 'paid' | 'partial' | 'unpaid' = advanceAmt >= totalAmt ? 'paid' : advanceAmt > 0 ? 'partial' : 'unpaid';
 
@@ -339,8 +396,10 @@ export const CheckInRoomsScreen: React.FC = () => {
         guestPhone: walkInPhone.trim(),
         guestEmail: '', // walk-in form has no email field; don't invent one
         roomCategory: selectedWalkInRoom.category,
-        roomId: selectedWalkInRoom.id,
-        roomNumber: selectedWalkInRoom.roomNumber,
+        // Several rooms: the server holds them all, checks them all in and makes one bill.
+        ...(isMultiRoom
+          ? { roomIds: selectedWalkInRooms.map((r) => r.id), totalRooms: selectedWalkInRooms.length }
+          : { roomId: selectedWalkInRoom.id, roomNumber: selectedWalkInRoom.roomNumber }),
         checkInDate: walkInCheckInDate,
         checkOutDate: walkInCheckOutDate,
         nightsCount: walkInNights,
@@ -381,7 +440,7 @@ export const CheckInRoomsScreen: React.FC = () => {
 
       Alert.alert(
         'Walk-In Successful',
-        `Guest ${walkInGuestName} successfully checked in to Room ${selectedWalkInRoom.roomNumber} (${selectedHotel.name})!` +
+        `Guest ${walkInGuestName} successfully checked in to ${roomsText} (${selectedHotel.name})!` +
           (docResult.ok > 0 ? `\n\n✓ ${docResult.ok} ID ${docResult.ok === 1 ? 'document' : 'documents'} uploaded.` : '') +
           (docResult.failed > 0
             ? `\n\n⚠ ${docResult.failed} ${docResult.failed === 1 ? 'document' : 'documents'} could not be uploaded. Tap the guest's "ID Documents" button to upload again.`
@@ -910,7 +969,7 @@ export const CheckInRoomsScreen: React.FC = () => {
         entityType="booking"
         entityId={docsBooking?.id ?? ''}
         title={`ID Documents • ${docsBooking?.guestName ?? ''}`}
-        subtitle={docsBooking ? `${docsBooking.bookingReference} • Room ${docsBooking.roomNumber ?? '-'}` : undefined}
+        subtitle={docsBooking ? `${docsBooking.bookingReference} • ${bookingRoomsLabel(docsBooking)}` : undefined}
       />
 
       <Modal
@@ -975,9 +1034,9 @@ export const CheckInRoomsScreen: React.FC = () => {
                   containerStyle={styles.halfInput}
                 />
                 <Input
-                  label="8. Number of Rooms"
+                  label="8. Number of Rooms *"
                   value={walkInRoomsCount}
-                  onChangeText={setWalkInRoomsCount}
+                  onChangeText={handleWalkInRoomsCountChange}
                   keyboardType="numeric"
                   containerStyle={styles.halfInput}
                 />
@@ -1005,12 +1064,27 @@ export const CheckInRoomsScreen: React.FC = () => {
               <View style={styles.roomSelectContainer}>
                 <View style={styles.roomSelectHeader}>
                   <Text style={styles.formSectionLabel}>
-                    7. Select Available Room Number * ({availableRoomsForWalkIn.length} Available)
+                    {walkInRoomsWanted > 1 ? `7. Select ${walkInRoomsWanted} Rooms *` : '7. Select Available Room Number *'} (
+                    {availableRoomsForWalkIn.length} Available)
                   </Text>
                   <Text style={styles.roomSelectHint}>
                     Dates: {walkInCheckInDate} to {walkInCheckOutDate} ({walkInNights} {walkInNights === 1 ? 'Night' : 'Nights'})
                   </Text>
                 </View>
+
+                {walkInRoomsWanted > 1 ? (
+                  <View style={styles.multiRoomRow}>
+                    <Text style={styles.multiRoomText}>
+                      {selectedWalkInRooms.length} of {walkInRoomsWanted} chosen. Tap rooms to add or remove them.
+                    </Text>
+                    {selectedWalkInRooms.length < walkInRoomsWanted && availableRoomsForWalkIn.length > 0 ? (
+                      <TouchableOpacity style={styles.autoPickBtn} onPress={handleAutoPickWalkInRooms}>
+                        <Icon name="check-circle" size={14} color={colors.accentBlue} />
+                        <Text style={styles.autoPickText}>Auto-pick {walkInRoomsWanted - selectedWalkInRooms.length}</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                ) : null}
 
                 {availableRoomsForWalkIn.length === 0 ? (
                   <View style={styles.noRoomsNotice}>
@@ -1022,7 +1096,7 @@ export const CheckInRoomsScreen: React.FC = () => {
                 ) : (
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.roomPickScroll}>
                     {availableRoomsForWalkIn.map((r) => {
-                      const isPicked = walkInRoomId === r.id;
+                      const isPicked = walkInRoomIds.includes(r.id);
                       return (
                         <TouchableOpacity
                           key={r.id}
@@ -1040,8 +1114,8 @@ export const CheckInRoomsScreen: React.FC = () => {
                   </ScrollView>
                 )}
 
-                {/* Selected Room Banner */}
-                {selectedWalkInRoom ? (
+                {/* Selected Room(s) Banner */}
+                {selectedWalkInRoom && walkInRoomsWanted === 1 ? (
                   <View style={styles.selectedRoomBanner}>
                     <Icon name="check-circle" size={16} color="#059669" />
                     <View style={{ flex: 1 }}>
@@ -1053,11 +1127,30 @@ export const CheckInRoomsScreen: React.FC = () => {
                       </Text>
                     </View>
                   </View>
+                ) : selectedWalkInRooms.length > 0 ? (
+                  <View style={walkInRoomsReady ? styles.selectedRoomBanner : styles.unselectedRoomBanner}>
+                    <Icon
+                      name={walkInRoomsReady ? 'check-circle' : 'alert-triangle'}
+                      size={16}
+                      color={walkInRoomsReady ? '#059669' : '#D97706'}
+                    />
+                    <View style={{ flex: 1 }}>
+                      <Text style={walkInRoomsReady ? styles.selectedRoomText : styles.unselectedRoomText}>
+                        Selected Rooms: <Text style={{ fontWeight: '800' }}>{walkInRoomNumbers}</Text>
+                      </Text>
+                      <Text style={walkInRoomsReady ? styles.selectedRoomSub : styles.unselectedRoomText}>
+                        {selectedWalkInRooms.length} of {walkInRoomsWanted} rooms • ₹{walkInRateSum} / night in total
+                        {walkInRoomsReady ? '' : ` • choose ${walkInRoomsWanted - selectedWalkInRooms.length} more`}
+                      </Text>
+                    </View>
+                  </View>
                 ) : (
                   <View style={styles.unselectedRoomBanner}>
                     <Icon name="alert-triangle" size={16} color="#D97706" />
                     <Text style={styles.unselectedRoomText}>
-                      Please tap an available room chip above to assign.
+                      {walkInRoomsWanted > 1
+                        ? `Tap ${walkInRoomsWanted} rooms above, or use Auto-pick.`
+                        : 'Please tap an available room chip above to assign.'}
                     </Text>
                   </View>
                 )}
@@ -1194,11 +1287,17 @@ export const CheckInRoomsScreen: React.FC = () => {
                     ? walkInDocs.uploading
                       ? 'Uploading ID documents…'
                       : 'Checking in…'
-                    : !selectedWalkInRoom
-                    ? 'Select Room to Check-In'
+                    : !walkInRoomsReady
+                    ? walkInRoomsWanted > 1
+                      ? `Choose ${walkInRoomsWanted - selectedWalkInRooms.length} More ${
+                          walkInRoomsWanted - selectedWalkInRooms.length === 1 ? 'Room' : 'Rooms'
+                        }`
+                      : 'Select Room to Check-In'
                     : walkInDocs.pendingCount > 0
                     ? `Check-In & Upload ${walkInDocs.pendingCount} ${walkInDocs.pendingCount === 1 ? 'Document' : 'Documents'}`
-                    : `Check-In to Room ${selectedWalkInRoom.roomNumber}`
+                    : selectedWalkInRooms.length > 1
+                    ? `Check-In to Rooms ${walkInRoomNumbers}`
+                    : `Check-In to Room ${selectedWalkInRoom?.roomNumber ?? ''}`
                 }
                 icon={walkInDocs.pendingCount > 0 && !walkInSubmitting ? 'upload' : undefined}
                 onPress={handleWalkInCheckIn}
@@ -1206,7 +1305,7 @@ export const CheckInRoomsScreen: React.FC = () => {
                 size="lg"
                 style={styles.modalSaveBtn}
                 loading={walkInSubmitting}
-                disabled={!selectedWalkInRoom || walkInSubmitting}
+                disabled={!walkInRoomsReady || walkInSubmitting}
               />
             </ScrollView>
           </View>
@@ -1730,6 +1829,20 @@ const styles = StyleSheet.create({
   // Fixed height (not only maxHeight) so the form's ScrollView knows its size on the first
   // layout. With only maxHeight, Android could not scroll to the bottom until a re-render.
   reservedText: { ...typography.caption, color: colors.goldDark, fontWeight: '700', marginTop: 2 },
+  multiRoomRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm, flexWrap: 'wrap' },
+  multiRoomText: { ...typography.caption, color: colors.textSecondary, flex: 1, minWidth: 150 },
+  autoPickBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 2,
+    borderRadius: borderRadius.full,
+    borderWidth: 1,
+    borderColor: colors.infoBorder,
+    backgroundColor: colors.infoLight,
+  },
+  autoPickText: { ...typography.captionMedium, color: colors.accentBlue },
   nextBookingText: { ...typography.caption, color: colors.textSecondary, marginTop: 2 },
   floorHeader: {
     flexDirection: 'row',
