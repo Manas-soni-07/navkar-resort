@@ -413,18 +413,6 @@ export const AdminDashboardScreen: React.FC = () => {
                 />
               </View>
 
-              {/* Reserved today by advance / event bookings */}
-              <View style={styles.kpiCol}>
-                <KPICard
-                  title="Reserved Today"
-                  value={metrics.reservedRooms.toString()}
-                  icon="calendar"
-                  accentColor="#B45309"
-                  subtitle={metrics.reservedNotChosen > 0 ? `${metrics.reservedNotChosen} not yet given rooms` : 'Advance & event bookings'}
-                  onPress={() => navigate('rooms')}
-                />
-              </View>
-
               {/* Card 3: Occupied Rooms */}
               <View style={styles.kpiCol}>
                 <KPICard
@@ -461,17 +449,6 @@ export const AdminDashboardScreen: React.FC = () => {
                 />
               </View>
 
-              {/* Card 6: Today's Bookings */}
-              <View style={styles.kpiCol}>
-                <KPICard
-                  title="Today's Bookings"
-                  value={metrics.todayBookings.toString()}
-                  icon="calendar"
-                  accentColor="#7C3AED"
-                  subtitle="Created / Arriving Today"
-                  onPress={() => navigate('advance-booking')}
-                />
-              </View>
             </View>
 
             {/* Financial Overview Cards */}
