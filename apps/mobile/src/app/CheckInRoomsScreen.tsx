@@ -64,9 +64,10 @@ export const CheckInRoomsScreen: React.FC = () => {
     hotels,
   } = useHotel();
 
-  const [activeTab, setActiveTab] = useState<'arrivals' | 'inventory'>(
-    currentScreen === 'rooms' || params?.initialTab === 'inventory' ? 'inventory' : 'arrivals'
-  );
+  // Opened as Room Management -> only the room grid. Opened as Check-In & Check-Out -> two tabs:
+  // Check-In (arrivals + guests in house) and Check-Out (guests who have checked out).
+  const isRoomsView = currentScreen === 'rooms' || params?.initialTab === 'inventory';
+  const [activeTab, setActiveTab] = useState<'arrivals' | 'checkouts' | 'inventory'>(isRoomsView ? 'inventory' : 'arrivals');
   const [searchQuery, setSearchQuery] = useState('');
   const [roomStatusFilter, setRoomStatusFilter] = useState<string>('ALL');
 
@@ -230,6 +231,22 @@ export const CheckInRoomsScreen: React.FC = () => {
       return (a.roomNumber || '999').localeCompare(b.roomNumber || '999', undefined, { numeric: true });
     });
   }, [todayArrivals, selectedHotel.id, searchQuery]);
+
+  // Check-Out tab: guests who have checked out, latest first.
+  const checkedOutList = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return bookings
+      .filter((b) => b.hotelId === selectedHotel.id && b.status === 'checked_out')
+      .filter(
+        (b) =>
+          !q ||
+          b.guestName.toLowerCase().includes(q) ||
+          b.bookingReference.toLowerCase().includes(q) ||
+          (b.guestPhone || '').includes(q) ||
+          (b.roomNumbers || (b.roomNumber ? [b.roomNumber] : [])).some((n) => n.includes(q))
+      )
+      .sort((a, b) => b.checkOutDate.localeCompare(a.checkOutDate) || (b.createdAt || '').localeCompare(a.createdAt || ''));
+  }, [bookings, selectedHotel.id, searchQuery]);
 
   // Dynamically calculate available rooms for Walk-In dates (strict overlap check)
   const availableRoomsForWalkIn = useMemo(() => {
@@ -665,34 +682,34 @@ export const CheckInRoomsScreen: React.FC = () => {
         }
       />
 
-      {/* Tabs */}
-      <View style={styles.tabContainer}>
-        <TouchableOpacity
-          style={[styles.tabBtn, activeTab === 'arrivals' && styles.tabBtnActive]}
-          onPress={() => setActiveTab('arrivals')}
-        >
-          <Text style={[styles.tabText, activeTab === 'arrivals' && styles.tabTextActive]}>
-            In-House Stays & Arrivals ({filteredArrivals.length})
-          </Text>
-        </TouchableOpacity>
+      {/* Tabs: Check-In / Check-Out (the room grid is shown on its own under Room Management) */}
+      {!isRoomsView ? (
+        <View style={styles.tabContainer}>
+          <TouchableOpacity
+            style={[styles.tabBtn, activeTab === 'arrivals' && styles.tabBtnActive]}
+            onPress={() => setActiveTab('arrivals')}
+          >
+            <Text style={[styles.tabText, activeTab === 'arrivals' && styles.tabTextActive]}>
+              Check-In ({filteredArrivals.length})
+            </Text>
+          </TouchableOpacity>
 
-        <TouchableOpacity
-          style={[styles.tabBtn, activeTab === 'inventory' && styles.tabBtnActive]}
-          onPress={() => setActiveTab('inventory')}
-        >
-          <Text style={[styles.tabText, activeTab === 'inventory' && styles.tabTextActive]}>
-            Rooms & Status Grid ({hotelRooms.length})
-          </Text>
-        </TouchableOpacity>
-      </View>
+          <TouchableOpacity
+            style={[styles.tabBtn, activeTab === 'checkouts' && styles.tabBtnActive]}
+            onPress={() => setActiveTab('checkouts')}
+          >
+            <Text style={[styles.tabText, activeTab === 'checkouts' && styles.tabTextActive]}>
+              Check-Out ({checkedOutList.length})
+            </Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {/* Search Input */}
         <Input
           placeholder={
-            activeTab === 'arrivals'
-              ? 'Search guest name, room or booking ref...'
-              : 'Search room number or status...'
+            activeTab === 'inventory' ? 'Search room number or status...' : 'Search guest name, room or booking ref...'
           }
           value={searchQuery}
           onChangeText={setSearchQuery}
@@ -825,6 +842,44 @@ export const CheckInRoomsScreen: React.FC = () => {
                   </Card>
                 );
               })
+            )}
+          </View>
+        )}
+
+        {/* ============================================================== */}
+        {/* CHECK-OUT TAB: guests who have checked out (list only)         */}
+        {/* ============================================================== */}
+        {activeTab === 'checkouts' && (
+          <View>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionTitle}>CHECKED-OUT GUESTS</Text>
+              <Text style={styles.sectionCounter}>{checkedOutList.length} Guests</Text>
+            </View>
+
+            {checkedOutList.length === 0 ? (
+              <Card padding="lg" variant="elevated" style={styles.emptyCard}>
+                <Icon name="log-out" size={32} color={colors.textMuted} />
+                <Text style={styles.emptyTitle}>No check-outs found</Text>
+                <Text style={styles.emptySub}>Guests appear here after they check out.</Text>
+              </Card>
+            ) : (
+              checkedOutList.map((b) => (
+                <Card key={b.id} padding="lg" variant="elevated" style={styles.stayCard}>
+                  <View style={styles.stayTop}>
+                    <View style={styles.stayIdentity}>
+                      <View style={styles.guestTitleRow}>
+                        <Text style={styles.guestName}>{b.guestName}</Text>
+                        {b.guestPhone ? <Text style={styles.guestPhoneText}>• {b.guestPhone}</Text> : null}
+                      </View>
+                      <Text style={styles.stayMeta}>{bookingRoomsLabel(b)}</Text>
+                      <Text style={styles.stayDates}>
+                        Stayed: {b.checkInDate} → {b.checkOutDate}
+                      </Text>
+                    </View>
+                    <Badge label="CHECKED OUT" variant="neutral" size="sm" />
+                  </View>
+                </Card>
+              ))
             )}
           </View>
         )}
