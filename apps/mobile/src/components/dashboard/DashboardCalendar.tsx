@@ -11,7 +11,8 @@ import {
 import { Booking, Room } from '../../types/hotel';
 import { colors } from '../../theme/colors';
 import { Icon } from '../common/Icon';
-import { bookingRoomsLabel, bookingRoomCount } from '../../utils/formatters';
+import { bookingRoomsLabel, bookingRoomCount, floorLabel } from '../../utils/formatters';
+import { hotelService } from '../../services/hotelService';
 
 interface DashboardCalendarProps {
   hotelId: string;
@@ -63,6 +64,9 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
     if (hotelId === 'all') return bookings;
     return bookings.filter((b) => b.hotelId === hotelId);
   }, [bookings, hotelId]);
+
+  // Who holds each room today (bookings and dates only)
+  const roomStatesToday = useMemo(() => hotelService.getRoomStates(rooms, bookings), [rooms, bookings]);
 
   // Map of rooms for quick lookup
   const roomMap = useMemo(() => {
@@ -644,7 +648,7 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
               <View style={styles.modalHeader}>
                 <View>
                   <Text style={styles.modalTitle}>Room {activeModalRoom.roomNumber}</Text>
-                  <Text style={styles.modalRefText}>{activeModalRoom.category}</Text>
+                  <Text style={styles.modalRefText}>{floorLabel(activeModalRoom.floor)}</Text>
                 </View>
                 <TouchableOpacity
                   style={styles.modalCloseBtn}
@@ -655,25 +659,24 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
               </View>
 
               <View style={styles.modalScrollContent}>
-                <View style={styles.modalFieldRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.modalFieldLabel}>Status</Text>
-                    <Text style={[styles.modalFieldValue, { fontWeight: '700', textTransform: 'capitalize' }]}>
-                      {activeModalRoom.status}
-                    </Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.modalFieldLabel}>Housekeeping</Text>
-                    <Text style={[styles.modalFieldValue, { textTransform: 'capitalize' }]}>
-                      {activeModalRoom.housekeepingStatus}
-                    </Text>
-                  </View>
+                <View style={styles.modalFieldGroup}>
+                  <Text style={styles.modalFieldLabel}>Today</Text>
+                  <Text
+                    style={[
+                      styles.modalFieldValue,
+                      { fontWeight: '700', color: roomStatesToday.has(activeModalRoom.id) ? '#B91C1C' : '#047857' },
+                    ]}
+                  >
+                    {roomStatesToday.has(activeModalRoom.id)
+                      ? `Not available (${roomStatesToday.get(activeModalRoom.id)!.state === 'occupied' ? 'Occupied' : 'Booked'})`
+                      : 'Available'}
+                  </Text>
                 </View>
 
                 <View style={styles.modalFieldRow}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.modalFieldLabel}>Floor</Text>
-                    <Text style={styles.modalFieldValue}>Floor {activeModalRoom.floor}</Text>
+                    <Text style={styles.modalFieldValue}>{floorLabel(activeModalRoom.floor)}</Text>
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.modalFieldLabel}>Rate / Night</Text>
@@ -683,10 +686,12 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                   </View>
                 </View>
 
-                {activeModalRoom.currentGuestName && (
+                {roomStatesToday.has(activeModalRoom.id) && (
                   <View style={styles.modalFieldGroup}>
-                    <Text style={styles.modalFieldLabel}>Current Guest</Text>
-                    <Text style={styles.modalFieldValue}>{activeModalRoom.currentGuestName}</Text>
+                    <Text style={styles.modalFieldLabel}>Guest</Text>
+                    <Text style={styles.modalFieldValue}>
+                      {roomStatesToday.get(activeModalRoom.id)!.booking.eventName || roomStatesToday.get(activeModalRoom.id)!.booking.guestName}
+                    </Text>
                   </View>
                 )}
 

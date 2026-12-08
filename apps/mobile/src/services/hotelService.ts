@@ -129,13 +129,9 @@ export class HotelService {
   ): boolean {
     const room = rooms.find((r) => r.id === roomId || r.roomNumber === roomId);
     if (!room) return false;
-    if (room.status === 'maintenance') return false;
 
-    const today = this.getTodayDateString();
-    if (checkInDate <= today && (room.status === 'occupied' || room.status === 'cleaning')) {
-      return false;
-    }
-
+    // Availability comes only from bookings and dates (no cleaning / maintenance state). A room is
+    // free again on its guest's check-out date (check-out 11 AM, check-in 12 PM).
     const conflicting = bookings.filter((b) => {
       if (b.status === 'cancelled' || b.status === 'checked_out') return false;
       if (excludeBookingId && b.id === excludeBookingId) return false;
@@ -197,26 +193,49 @@ export class HotelService {
     return next;
   }
 
-  /** Room counts for today, with advance / event reservations taken out of "available". */
+  /**
+   * Who holds each room on `date` (default today): a checked-in guest ('occupied') or an advance /
+   * event booking ('booked'). Rooms not in the map are available. Based only on bookings and dates,
+   * so a room is available again on its guest's check-out date.
+   */
+  public getRoomStates(rooms: Room[], bookings: Booking[], date?: string) {
+    const day = date || this.getTodayDateString();
+    const roomIds = new Set(rooms.map((r) => r.id));
+    const states = new Map<string, { state: 'occupied' | 'booked'; booking: Booking }>();
+    for (const b of bookings) {
+      if (b.status !== 'confirmed' && b.status !== 'pending' && b.status !== 'checked_in') continue;
+      if (!(b.checkInDate <= day && day < b.checkOutDate)) continue;
+      const held = b.roomIds && b.roomIds.length ? b.roomIds : b.roomId ? [b.roomId] : [];
+      const state = b.status === 'checked_in' ? 'occupied' : 'booked';
+      for (const id of held) {
+        if (!roomIds.has(id)) continue;
+        const cur = states.get(id);
+        if (!cur || (cur.state === 'booked' && state === 'occupied')) states.set(id, { state, booking: b });
+      }
+    }
+    return states;
+  }
+
+  /** Room counts for today: occupied by guests, booked by advance / event bookings, available. */
   public getRoomCountsToday(rooms: Room[], bookings: Booking[]) {
     const res = this.getReservations(rooms, bookings);
+    const states = this.getRoomStates(rooms, bookings);
     const totalRooms = rooms.length;
-    const occupiedRooms = rooms.filter((r) => r.status === 'occupied').length;
-    const cleaningRooms = rooms.filter((r) => r.status === 'cleaning').length;
-    const maintenanceRooms = rooms.filter((r) => r.status === 'maintenance').length;
-    const freeNow = rooms.filter((r) => r.status === 'available');
-    const reservedChosen = freeNow.filter((r) => res.byRoom.has(r.id)).length;
-    const reservedRooms = Math.min(freeNow.length, reservedChosen + res.unassigned);
-    const availableRooms = Math.max(0, freeNow.length - reservedRooms);
+    let occupiedRooms = 0;
+    let bookedRooms = 0;
+    states.forEach((s) => (s.state === 'occupied' ? occupiedRooms++ : bookedRooms++));
+    const reservedRooms = Math.min(totalRooms - occupiedRooms, bookedRooms + res.unassigned);
+    const availableRooms = Math.max(0, totalRooms - occupiedRooms - reservedRooms);
     return {
       totalRooms,
       occupiedRooms,
-      cleaningRooms,
-      maintenanceRooms,
+      cleaningRooms: 0,
+      maintenanceRooms: 0,
       reservedRooms,
       reservedNotChosen: res.unassigned,
       availableRooms,
       reservations: res,
+      states,
     };
   }
 
@@ -230,7 +249,8 @@ export class HotelService {
   ): Room[] {
     const targetRooms = hotelId && hotelId !== 'all' ? rooms.filter((r) => r.hotelId === hotelId) : rooms;
     if (!checkInDate || !checkOutDate) {
-      return targetRooms.filter((r) => r.status === 'available');
+      const states = this.getRoomStates(targetRooms, bookings);
+      return targetRooms.filter((r) => !states.has(r.id));
     }
     return targetRooms.filter((r) => this.isRoomAvailable(r.id, checkInDate, checkOutDate, targetRooms, bookings, excludeBookingId));
   }

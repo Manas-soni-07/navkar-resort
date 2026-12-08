@@ -21,7 +21,7 @@ import { Input } from '../components/common/Input';
 import { Badge } from '../components/common/Badge';
 import { Icon } from '../components/common/Icon';
 import { Button } from '../components/common/Button';
-import { formatCurrency } from '../utils/formatters';
+import { formatCurrency, bookingRoomsLabel } from '../utils/formatters';
 import { ShiftHandover } from '../types/hotel';
 
 export const ShiftHandoverScreen: React.FC = () => {
@@ -56,7 +56,7 @@ export const ShiftHandoverScreen: React.FC = () => {
     const activeInHouseVips = bookings
       .filter((b) => b.status === 'checked_in')
       .slice(0, 3)
-      .map((b) => `${b.guestName} (${b.roomCategory})`);
+      .map((b) => `${b.guestName} (${bookingRoomsLabel(b)})`);
 
     const presentStaffCount = staff.filter((s) => s.status === 'present').length;
 

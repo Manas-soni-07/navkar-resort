@@ -49,15 +49,18 @@ async function runLegacy(method: string, path: string, req: MobileRequest, res: 
   await m.handler(req, res);
 }
 
-/** Rooms of the hotel that are free for [checkIn, checkOut), ordered by preference. */
-async function freeRooms(hotelId: string, checkIn: string, checkOut: string, excludeBookingId = '', preferCategory = ''): Promise<FreeRoom[]> {
+/**
+ * Rooms of the hotel that are free for [checkIn, checkOut).
+ * Availability comes ONLY from bookings and dates (client decision 8 Dec 2026): there is no
+ * cleaning / maintenance state, and a room is free again on its guest's check-out date
+ * (check-out 11 AM, check-in 12 PM) even if nobody pressed Check-Out.
+ */
+async function freeRooms(hotelId: string, checkIn: string, checkOut: string, excludeBookingId = ''): Promise<FreeRoom[]> {
   const [rows] = (await pool.query(
     `SELECT r.id, r.roomNumber, r.floor, r.category,
             COALESCE(r.ratePerNight, r.defaultPrice, r.basePricePerNight, 0) AS rate
        FROM rooms r
       WHERE r.hotelId = ?
-        AND UPPER(r.status) NOT IN ('MAINTENANCE', 'BLOCKED')
-        AND (? > ? OR UPPER(r.status) NOT IN ('OCCUPIED', 'CLEANING', 'DIRTY', 'INSPECTION'))
         AND NOT EXISTS (
           SELECT 1 FROM bookings b
            WHERE b.hotelId = r.hotelId AND b.id <> ?
@@ -65,10 +68,42 @@ async function freeRooms(hotelId: string, checkIn: string, checkOut: string, exc
              AND b.checkInDate < ? AND b.checkOutDate > ?
              AND (b.roomId = r.id OR EXISTS (SELECT 1 FROM booking_rooms br WHERE br.bookingId = b.id AND br.roomId = r.id))
         )
-      ORDER BY (r.category = ?) DESC, r.floor ASC, CAST(r.roomNumber AS UNSIGNED) ASC, r.roomNumber ASC`,
-    [hotelId, checkIn, istToday(), excludeBookingId, checkOut, checkIn, preferCategory]
+      ORDER BY r.floor ASC, CAST(r.roomNumber AS UNSIGNED) ASC, r.roomNumber ASC`,
+    [hotelId, excludeBookingId, checkOut, checkIn]
   )) as any;
   return rows.map((r: any) => ({ ...r, rate: Number(r.rate) || 0 }));
+}
+
+/** Every room of a hotel. */
+async function allRooms(hotelId: string): Promise<FreeRoom[]> {
+  const [rows] = (await pool.query(
+    `SELECT id, roomNumber, floor, category, COALESCE(ratePerNight, defaultPrice, basePricePerNight, 0) AS rate
+       FROM rooms WHERE hotelId = ? ORDER BY floor ASC, CAST(roomNumber AS UNSIGNED) ASC, roomNumber ASC`,
+    [hotelId]
+  )) as any;
+  return rows.map((r: any) => ({ ...r, rate: Number(r.rate) || 0 }));
+}
+
+/** Active bookings overlapping [checkIn, checkOut) in a hotel, as short text for messages. */
+async function overlappingBookings(hotelId: string, checkIn: string, checkOut: string, excludeBookingId = '') {
+  const [rows] = (await pool.query(
+    `SELECT b.id, b.guestName, b.eventName, b.bookingType, b.roomNumber,
+            DATE_FORMAT(b.checkInDate, '%Y-%m-%d') AS ci, DATE_FORMAT(b.checkOutDate, '%Y-%m-%d') AS co,
+            (SELECT GROUP_CONCAT(r.roomNumber ORDER BY CAST(r.roomNumber AS UNSIGNED) SEPARATOR ', ')
+               FROM booking_rooms br JOIN rooms r ON r.id = br.roomId WHERE br.bookingId = b.id) AS groupRooms
+       FROM bookings b
+      WHERE b.hotelId = ? AND b.id <> ?
+        AND UPPER(b.status) IN ${ACTIVE_STATUSES}
+        AND b.checkInDate < ? AND b.checkOutDate > ?
+      ORDER BY b.checkInDate ASC
+      LIMIT 10`,
+    [hotelId, excludeBookingId, checkOut, checkIn]
+  )) as any;
+  return rows.map((b: any) => {
+    const who = b.bookingType === 'event' && b.eventName ? `${b.eventName} (event)` : b.guestName || 'Guest';
+    const rooms = b.groupRooms ? `Rooms ${b.groupRooms}` : b.roomNumber ? `Room ${b.roomNumber}` : '';
+    return `${who}${rooms ? ` - ${rooms}` : ''} (${b.ci} to ${b.co})`;
+  });
 }
 
 /** Another active booking holding this room on overlapping dates, if any. */
@@ -197,7 +232,7 @@ async function setRooms(b: any, wanted: string[]) {
     }
     if (removed.length) {
       await pool.query(
-        `UPDATE rooms SET status = 'CLEANING', housekeepingStatus = 'dirty', currentGuestName = NULL, currentBookingId = NULL, updatedAt = NOW()
+        `UPDATE rooms SET status = 'AVAILABLE', housekeepingStatus = 'clean', currentGuestName = NULL, currentBookingId = NULL, updatedAt = NOW()
           WHERE id IN (${removed.map(() => '?').join(',')}) AND (currentBookingId = ? OR currentBookingId IS NULL)`,
         [...removed, b.id]
       );
@@ -214,9 +249,10 @@ export function registerRoomAllocationRoutes(router: MobileRouter, _ctx: MobileC
     const co = ymd(body.checkOutDate);
     const roomIds: string[] | null = Array.isArray(body.roomIds) ? [...new Set<string>(body.roomIds.map(String))] : null;
     const autoCount = Number(body.autoAssignRooms) || 0;
+    const isEvent = String(body.bookingType || '') === 'event';
 
     // Single-room booking (walk-in / one room): refuse a room someone else holds on these dates.
-    if (!roomIds && !autoCount) {
+    if (!isEvent && !roomIds && !autoCount) {
       if (body.roomId && ci && co) {
         const conflict = await roomConflict(String(body.roomId), ci, co);
         if (conflict) return res.status(409).json({ error: conflict });
@@ -228,8 +264,23 @@ export function registerRoomAllocationRoutes(router: MobileRouter, _ctx: MobileC
     if (!ci || !co || co <= ci) return res.status(400).json({ error: 'Check-out must be at least one day after check-in.' });
 
     let picked: FreeRoom[];
-    const free = await freeRooms(String(body.hotelId), ci, co, '', String(body.roomCategory || body.roomType || ''));
-    if (roomIds) {
+    const free = await freeRooms(String(body.hotelId), ci, co, '');
+    if (isEvent) {
+      // An event books the WHOLE hotel for its dates (client decision 8 Dec 2026): it must not
+      // overlap any other booking, and afterwards those dates are sold out.
+      const clashes = await overlappingBookings(String(body.hotelId), ci, co);
+      if (clashes.length) {
+        return res.status(409).json({
+          error: `An event books the whole hotel, but ${ci} to ${co} already has bookings:\n- ${clashes.join('\n- ')}\nChoose other dates or move these bookings first.`,
+        });
+      }
+      picked = await allRooms(String(body.hotelId));
+      if (!picked.length) return res.status(400).json({ error: 'This hotel has no rooms yet.' });
+      body.requiredRooms = picked.length;
+      body.roomCategory = 'Event';
+      body.roomType = 'Event';
+      body.roomPrice = 0;
+    } else if (roomIds) {
       if (!roomIds.length) return res.status(400).json({ error: 'Choose at least one room.' });
       const byId = new Map(free.map((r) => [r.id, r]));
       const missing = roomIds.filter((id) => !byId.has(id));
@@ -334,7 +385,7 @@ export function registerRoomAllocationRoutes(router: MobileRouter, _ctx: MobileC
     const current = await bookingRoomIds(b.id, b.roomId);
     // Older bookings stored only a count (no rooms): top up to that count plus the extra rooms.
     const toAdd = current.length ? extra : (Number(b.allocatedRooms) || 0) + extra;
-    const free = (await freeRooms(b.hotelId, b.ci, b.co, b.id, String(b.roomCategory || b.roomType || ''))).filter(
+    const free = (await freeRooms(b.hotelId, b.ci, b.co, b.id)).filter(
       (r) => !current.includes(r.id)
     );
     if (free.length < toAdd) {
@@ -354,17 +405,46 @@ export function registerRoomAllocationRoutes(router: MobileRouter, _ctx: MobileC
     });
   });
 
+  // ---- Event: take the whole hotel (older events held only some rooms) ----
+  router.patch('/bookings/:id/block-hotel', async (req, res) => {
+    const b = await loadBooking(req.params.id);
+    if (!b) return res.status(404).json({ error: 'Booking not found.' });
+    if (['CANCELLED', 'CHECKED_OUT'].includes(String(b.status).toUpperCase())) {
+      return res.status(400).json({ error: 'This booking is closed.' });
+    }
+    const clashes = await overlappingBookings(b.hotelId, b.ci, b.co, b.id);
+    if (clashes.length) {
+      return res.status(409).json({
+        error: `Can't book the whole hotel for ${b.ci} to ${b.co}. These bookings overlap:\n- ${clashes.join('\n- ')}`,
+      });
+    }
+    const rooms = await allRooms(b.hotelId);
+    const result = await setRooms(b, rooms.map((r) => r.id));
+    if ('error' in result) return res.status(409).json({ error: result.error });
+    await pool.query('UPDATE bookings SET requiredRooms = ?, remainingRooms = 0, updatedAt = NOW() WHERE id = ?', [rooms.length, b.id]);
+    res.json({ success: true, id: b.id, allocatedRooms: result.ids.length, roomIds: result.ids, roomNumbers: result.roomNumbers });
+  });
+
   // ---- Group check-in / check-out ----
   router.patch('/bookings/:id/checkin', async (req, res) => {
     const b = await loadBooking(req.params.id);
     if (!b) return res.status(404).json({ error: 'Booking not found' });
     const [group] = (await pool.query(
-      `SELECT r.id, r.roomNumber, UPPER(r.status) AS status, r.currentBookingId
+      `SELECT r.id, r.roomNumber
          FROM booking_rooms br JOIN rooms r ON r.id = br.roomId WHERE br.bookingId = ?`,
       [b.id]
     )) as any;
     if (group.length) {
-      const busy = group.filter((r: any) => r.status === 'OCCUPIED' && r.currentBookingId && r.currentBookingId !== b.id);
+      // A room is still taken only if another checked-in stay covers these dates
+      // (a guest whose check-out date has come no longer holds the room).
+      const ids = group.map((r: any) => r.id);
+      const [busy] = (await pool.query(
+        `SELECT DISTINCT r.roomNumber
+           FROM bookings o JOIN rooms r ON r.id IN (${ids.map(() => '?').join(',')})
+            AND (o.roomId = r.id OR EXISTS (SELECT 1 FROM booking_rooms x WHERE x.bookingId = o.id AND x.roomId = r.id))
+          WHERE o.id <> ? AND UPPER(o.status) = 'CHECKED_IN' AND o.checkInDate < ? AND o.checkOutDate > ?`,
+        [...ids, b.id, b.co, b.ci]
+      )) as any;
       if (busy.length) {
         return res.status(409).json({
           error: `Room ${busy.map((r: any) => r.roomNumber).join(', ')} still has a guest. Check them out or change this booking's rooms first.`,
@@ -385,7 +465,7 @@ export function registerRoomAllocationRoutes(router: MobileRouter, _ctx: MobileC
     if (res.statusCode >= 300) return;
     await pool.query(
       `UPDATE rooms r JOIN booking_rooms br ON br.roomId = r.id
-          SET r.status = 'CLEANING', r.housekeepingStatus = 'dirty', r.currentGuestName = NULL, r.currentBookingId = NULL, r.updatedAt = NOW()
+          SET r.status = 'AVAILABLE', r.housekeepingStatus = 'clean', r.currentGuestName = NULL, r.currentBookingId = NULL, r.updatedAt = NOW()
         WHERE br.bookingId = ? AND (r.currentBookingId = ? OR r.currentBookingId IS NULL)`,
       [req.params.id, req.params.id]
     );

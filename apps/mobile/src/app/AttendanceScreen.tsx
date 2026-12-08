@@ -22,6 +22,7 @@ import { Button } from '../components/common/Button';
 import { StaffDepartment, StaffShift, AttendanceStatus, StaffMember } from '../types/hotel';
 import { apiClient } from '../services/apiClient';
 import { MiniCalendarModal, istToday, addDays, formatDayLabel } from '../components/common/MiniCalendarModal';
+import { LeaveCalendarModal } from '../components/common/LeaveCalendarModal';
 
 export const AttendanceScreen: React.FC = () => {
   const { goBack } = useNavigation();
@@ -88,6 +89,41 @@ export const AttendanceScreen: React.FC = () => {
   useEffect(() => {
     loadMarks();
   }, [loadMarks]);
+
+  // Planned leave (today onwards, one year ahead): staffId -> leave dates.
+  const [leaveMap, setLeaveMap] = useState<Record<string, string[]>>({});
+  const [leaveTarget, setLeaveTarget] = useState<StaffMember | null>(null);
+  const [savingLeave, setSavingLeave] = useState(false);
+  const leaveTo = addDays(today, 365);
+  const loadLeave = useCallback(async () => {
+    try {
+      const rows = await apiClient.getLeave(scopeHotel, today, leaveTo);
+      const next: Record<string, string[]> = {};
+      rows.forEach((r) => (next[r.staffId] = [...(next[r.staffId] || []), r.date]));
+      setLeaveMap(next);
+    } catch {
+      setLeaveMap({});
+    }
+  }, [scopeHotel, today, leaveTo]);
+  useEffect(() => {
+    loadLeave();
+  }, [loadLeave]);
+
+  const handleSaveLeave = async (dates: string[]) => {
+    if (!leaveTarget) return;
+    setSavingLeave(true);
+    try {
+      await apiClient.setStaffLeave(leaveTarget.id, today, leaveTo, dates);
+      const name = leaveTarget.fullName;
+      setLeaveTarget(null);
+      await Promise.all([loadLeave(), loadMarks()]);
+      Alert.alert('Leave Saved', dates.length ? `${name}: ${dates.length} ${dates.length === 1 ? 'day' : 'days'} of leave planned.` : `${name}: no leave planned.`);
+    } catch (e: any) {
+      Alert.alert('Not Saved', e?.message || 'Could not save the leave days.');
+    } finally {
+      setSavingLeave(false);
+    }
+  };
 
   // Search & Filter
   const [searchQuery, setSearchQuery] = useState('');
@@ -362,6 +398,14 @@ export const AttendanceScreen: React.FC = () => {
             </TouchableOpacity>
           </View>
         </View>
+        <LeaveCalendarModal
+          visible={!!leaveTarget}
+          staffName={leaveTarget?.fullName || ''}
+          initialDates={leaveTarget ? leaveMap[leaveTarget.id] || [] : []}
+          saving={savingLeave}
+          onSave={handleSaveLeave}
+          onClose={() => setLeaveTarget(null)}
+        />
         <MiniCalendarModal
           visible={showCalendar}
           value={selectedDate}
@@ -460,11 +504,18 @@ export const AttendanceScreen: React.FC = () => {
           const isHalfDay = mark === 'half_day';
           const isAbsent = mark === 'absent';
           const isLeave = mark === 'on_leave';
+          const upcomingLeave = leaveMap[member.id] || [];
 
           return (
-            <View key={member.id} style={styles.staffCard}>
+            <View key={member.id} style={[styles.staffCard, isLeave && styles.staffCardOnLeave]}>
+              {isLeave ? (
+                <View style={styles.onLeaveRibbon}>
+                  <Icon name="calendar" size={12} color={colors.warning} />
+                  <Text style={styles.onLeaveRibbonText}>ON LEAVE</Text>
+                </View>
+              ) : null}
               {/* Member Profile Row */}
-              <View style={styles.staffCardTopRow}>
+              <View style={[styles.staffCardTopRow, isLeave && styles.greyed]}>
                 <View style={styles.avatarCircle}>
                   <Text style={styles.avatarInitials}>
                     {member.fullName
@@ -558,25 +609,18 @@ export const AttendanceScreen: React.FC = () => {
                   </Text>
                 </TouchableOpacity>
 
-                {/* Leave Button */}
-                <TouchableOpacity
-                  activeOpacity={0.6}
-                  onPress={() => handleSetStatus(member, 'on_leave')}
-                  style={[
-                    styles.statusBtn,
-                    isLeave ? styles.statusBtnLeaveActive : styles.statusBtnInactive,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.statusBtnText,
-                      isLeave ? styles.statusBtnTextLeaveActive : styles.statusBtnTextInactive,
-                    ]}
-                  >
-                    ○ Leave
-                  </Text>
-                </TouchableOpacity>
               </View>
+
+              {/* Leave planner: shows how many leave days are coming up */}
+              <TouchableOpacity style={styles.leavePlanBtn} activeOpacity={0.7} onPress={() => setLeaveTarget(member)}>
+                <Icon name="calendar" size={14} color={upcomingLeave.length ? colors.warning : colors.primaryNavy} />
+                <Text style={[styles.leavePlanText, upcomingLeave.length > 0 && { color: colors.warning }]}>
+                  {upcomingLeave.length
+                    ? `Leave: ${upcomingLeave.length} ${upcomingLeave.length === 1 ? 'day' : 'days'} planned (${upcomingLeave[0] === today ? 'on leave today' : `next ${formatDayLabel(upcomingLeave[0])}`})`
+                    : 'Plan Leave'}
+                </Text>
+                <Icon name="chevron-right" size={14} color={colors.textMuted} />
+              </TouchableOpacity>
             </View>
           );
         })}
@@ -930,6 +974,30 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: colors.accentBlue,
   },
+  staffCardOnLeave: { backgroundColor: '#F8FAFC', borderColor: colors.warningBorder },
+  greyed: { opacity: 0.45 },
+  onLeaveRibbon: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    alignSelf: 'flex-start',
+    backgroundColor: colors.warningLight,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    marginBottom: 6,
+  },
+  onLeaveRibbonText: { ...typography.captionBold, color: colors.warning },
+  leavePlanBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderLight,
+  },
+  leavePlanText: { ...typography.captionMedium, color: colors.primaryNavy, flex: 1 },
   staffCard: {
     backgroundColor: colors.surface,
     borderRadius: borderRadius.md,

@@ -68,7 +68,6 @@ export const AdvanceBookingScreen: React.FC = () => {
   const [checkOutDate, setCheckOutDate] = useState(addDays(istToday(), 1));
   const [adults, setAdults] = useState('2');
   const [children, setChildren] = useState('0');
-  const [roomType, setRoomType] = useState('Deluxe Room');
   const [totalRoomsCount, setTotalRoomsCount] = useState('1');
   const [roomPrice, setRoomPrice] = useState('2500');
   const [advanceAmount, setAdvanceAmount] = useState('2500');
@@ -76,10 +75,10 @@ export const AdvanceBookingScreen: React.FC = () => {
   const [specialNotes, setSpecialNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  // Event specific fields
+  // Event specific fields: an event books the whole hotel for one lump-sum amount
   const [eventName, setEventName] = useState('');
-  const [requiredRooms, setRequiredRooms] = useState('');
-  const [allocatedRooms, setAllocatedRooms] = useState('');
+  const [eventAmount, setEventAmount] = useState('');
+  const [blockingId, setBlockingId] = useState<string | null>(null);
 
   // Additional Allocation Modal
   // Rooms for a new booking: null = the server auto-picks free rooms (preferring the room type).
@@ -88,15 +87,6 @@ export const AdvanceBookingScreen: React.FC = () => {
   // Change / add rooms of an existing booking
   const [roomsTarget, setRoomsTarget] = useState<Booking | null>(null);
   const [savingRooms, setSavingRooms] = useState(false);
-
-  const roomTypeOptions = [
-    'Deluxe Room',
-    'Super Deluxe Room',
-    'Executive Suite',
-    'Family Suite',
-    'Deluxe AC Room',
-    'Standard Room',
-  ];
 
   // Filter bookings
   const filteredBookings = useMemo(() => {
@@ -124,15 +114,13 @@ export const AdvanceBookingScreen: React.FC = () => {
     setCheckOutDate(addDays(istToday(), 1));
     setAdults('2');
     setChildren('0');
-    setRoomType('Deluxe Room');
     setTotalRoomsCount('1');
     setRoomPrice('2500');
     setAdvanceAmount('0');
     setPaymentMethod('UPI');
     setSpecialNotes('');
     setEventName('');
-    setRequiredRooms('');
-    setAllocatedRooms('');
+    setEventAmount('');
     setFormRoomIds(null);
     setShowAddModal(true);
   };
@@ -151,27 +139,70 @@ export const AdvanceBookingScreen: React.FC = () => {
 
     const price = parseFloat(roomPrice) || 2500;
     const count = parseInt(totalRoomsCount, 10) || 0;
-    const req = parseInt(requiredRooms, 10) || 0;
-    const alloc = bookingType === 'event' ? parseInt(allocatedRooms, 10) || req : count;
     const advance = parseFloat(advanceAmount) || 0;
     const nights = nightsBetween(checkInDate, checkOutDate);
     const chosenRooms = formRoomIds && formRoomIds.length ? formRoomIds : null;
-    const roomsBooked = chosenRooms ? chosenRooms.length : bookingType === 'event' ? alloc : count;
+    const roomsBooked = chosenRooms ? chosenRooms.length : count;
+    const guests = (parseInt(adults, 10) || 1) + (parseInt(children, 10) || 0);
 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(checkInDate) || !/^\d{4}-\d{2}-\d{2}$/.test(checkOutDate) || nights < 1) {
       Alert.alert('Check Dates', 'Enter dates as YYYY-MM-DD, with check-out at least one day after check-in.');
       return;
     }
-    if (bookingType === 'event' && req < 1) {
-      Alert.alert('Required Field', 'Enter how many rooms the event needs in total.');
+
+    // Event: one lump-sum amount; the server books the whole hotel and refuses overlapping dates.
+    if (bookingType === 'event') {
+      const amount = parseFloat(eventAmount) || 0;
+      if (amount <= 0) {
+        Alert.alert('Required Field', 'Enter the event amount.');
+        return;
+      }
+      if (advance > amount) {
+        Alert.alert('Check Amounts', 'The advance cannot be more than the event amount.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const created = await createBooking({
+          hotelId: selectedHotel.id,
+          bookingType: 'event',
+          eventName: eventName.trim(),
+          guestName,
+          guestPhone,
+          guestEmail,
+          checkInDate,
+          checkOutDate,
+          nightsCount: nights,
+          numberOfGuests: guests,
+          status: 'confirmed',
+          totalAmount: amount,
+          depositPaid: advance,
+          advanceAmount: advance,
+          paymentStatus: advance >= amount ? 'paid' : advance > 0 ? 'partial' : 'unpaid',
+          paymentMethod,
+          specialRequests: specialNotes,
+          roomPrice: 0,
+        } as any);
+        setShowAddModal(false);
+        const n = created?.roomNumbers?.length || hotelRoomCount;
+        Alert.alert(
+          'Event Booked',
+          `${eventName.trim()}: the whole hotel (${n} rooms) is booked from ${checkInDate} to ${checkOutDate}.\n\nThese dates now show as sold out.`
+        );
+      } catch (err: any) {
+        Alert.alert('Event Not Booked', err?.message || 'Could not book the event.');
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
+
     if (roomsBooked < 1) {
       Alert.alert('Required Field', 'Enter the number of rooms.');
       return;
     }
-    if (hotelRoomCount > 0 && Math.max(roomsBooked, req) > hotelRoomCount) {
-      Alert.alert('Too Many Rooms', `${selectedHotel.name} has ${hotelRoomCount} rooms. You entered ${Math.max(roomsBooked, req)}.`);
+    if (hotelRoomCount > 0 && roomsBooked > hotelRoomCount) {
+      Alert.alert('Too Many Rooms', `${selectedHotel.name} has ${hotelRoomCount} rooms. You entered ${roomsBooked}.`);
       return;
     }
 
@@ -182,23 +213,20 @@ export const AdvanceBookingScreen: React.FC = () => {
         hotelId: selectedHotel.id,
         guestName,
         guestPhone,
-        guestEmail: guestEmail || `${guestName.toLowerCase().replace(/\s+/g, '')}@gmail.com`,
-        roomCategory: roomType as any,
+        guestEmail,
+        roomCategory: 'Room' as any,
         checkInDate,
         checkOutDate,
         nightsCount: nights,
-        numberOfGuests: (parseInt(adults, 10) || 1) + (parseInt(children, 10) || 0),
+        numberOfGuests: guests,
         totalRooms: roomsBooked,
         status: 'confirmed',
         totalAmount: price * roomsBooked * nights,
         depositPaid: advance,
         paymentStatus: advance > 0 ? 'partial' : 'unpaid',
+        paymentMethod,
         specialRequests: specialNotes,
         bookingType,
-        eventName: bookingType === 'event' ? eventName : undefined,
-        requiredRooms: bookingType === 'event' ? req : undefined,
-        allocatedRooms: bookingType === 'event' ? roomsBooked : undefined,
-        remainingRooms: bookingType === 'event' ? Math.max(0, req - roomsBooked) : undefined,
         roomPrice: price,
         advanceAmount: advance,
       } as any);
@@ -209,8 +237,7 @@ export const AdvanceBookingScreen: React.FC = () => {
         'Booking Saved',
         `${roomsBooked} ${roomsBooked === 1 ? 'room' : 'rooms'} blocked for ${nights} ${nights === 1 ? 'night' : 'nights'}` +
           (numbers.length ? `:\n${numbers.join(', ')}` : '.') +
-          '\n\nThese rooms are no longer offered to walk-ins for these dates.' +
-          (bookingType === 'event' && req > roomsBooked ? `\n\n${req - roomsBooked} more rooms still needed.` : '')
+          '\n\nThese rooms are no longer offered to walk-ins for these dates.'
       );
     } catch (err: any) {
       console.error('Failed to create booking:', err);
@@ -224,6 +251,28 @@ export const AdvanceBookingScreen: React.FC = () => {
   };
 
   const openRoomsPicker = (booking: Booking) => setRoomsTarget(booking);
+
+  // Older events held only some rooms: take the whole hotel (refused if other bookings overlap).
+  const handleBlockWholeHotel = (b: Booking) => {
+    Alert.alert('Book Whole Hotel', `Book all ${hotelRoomCount} rooms for ${b.eventName || b.guestName} (${b.checkInDate} to ${b.checkOutDate})?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Book Whole Hotel',
+        onPress: async () => {
+          setBlockingId(b.id);
+          try {
+            const r = await apiClient.blockWholeHotel(b.id);
+            await refresh();
+            Alert.alert('Done', `${r.allocatedRooms} rooms are now booked for this event. These dates show as sold out.`);
+          } catch (e: any) {
+            Alert.alert('Not Possible', e?.message || 'Could not book the whole hotel.');
+          } finally {
+            setBlockingId(null);
+          }
+        },
+      },
+    ]);
+  };
 
   const handleSaveRooms = async (roomIds: string[]) => {
     if (!roomsTarget) return;
@@ -285,7 +334,7 @@ export const AdvanceBookingScreen: React.FC = () => {
         >
           <Icon name="users" size={16} color={activeTab === 'event' ? '#7C3AED' : colors.textSecondary} />
           <Text style={[styles.tabText, activeTab === 'event' && styles.tabTextActiveEvent]}>
-            Event Room Booking
+            Event Bookings
           </Text>
         </TouchableOpacity>
       </View>
@@ -323,12 +372,10 @@ export const AdvanceBookingScreen: React.FC = () => {
 
         {filteredBookings.map((b) => {
           const isEvent = b.bookingType === 'event' || Boolean(b.eventName);
-          const alloc = b.allocatedRooms || b.totalRooms || 0;
-          const req = b.requiredRooms || alloc;
-          const rem = Math.max(0, req - alloc);
           const roomsCount = b.totalRooms || b.allocatedRooms || 1;
           const isActive = b.status === 'confirmed' || b.status === 'pending' || b.status === 'checked_in';
           const hasRooms = !!(b.roomIds && b.roomIds.length);
+          const wholeHotel = isEvent && hotelRoomCount > 0 && (b.roomIds?.length || 0) >= hotelRoomCount;
 
           return (
             <Card key={b.id} padding="lg" variant="elevated" style={styles.bookingCard}>
@@ -344,9 +391,7 @@ export const AdvanceBookingScreen: React.FC = () => {
                   ) : (
                     <>
                       <Text style={styles.guestName}>{b.guestName}</Text>
-                      <Text style={styles.customerSub}>
-                        {b.bookingReference} • {b.roomCategory || 'Deluxe Room'}
-                      </Text>
+                      <Text style={styles.customerSub}>{b.bookingReference}</Text>
                     </>
                   )}
                 </View>
@@ -358,25 +403,19 @@ export const AdvanceBookingScreen: React.FC = () => {
                 />
               </View>
 
-              {/* EVENT ALLOCATION COUNTERS (SECTION 11 MANDATE) */}
-              {isEvent && (
-                <View style={styles.allocationBox}>
-                  <View style={styles.allocCol}>
-                    <Text style={styles.allocNum}>{req}</Text>
-                    <Text style={styles.allocLabel}>Required</Text>
-                  </View>
-                  <View style={styles.allocDivider} />
-                  <View style={styles.allocCol}>
-                    <Text style={[styles.allocNum, { color: '#047857' }]}>{alloc}</Text>
-                    <Text style={styles.allocLabel}>Allocated</Text>
-                  </View>
-                  <View style={styles.allocDivider} />
-                  <View style={styles.allocCol}>
-                    <Text style={[styles.allocNum, { color: rem > 0 ? '#DC2626' : '#047857' }]}>
-                      {rem}
-                    </Text>
-                    <Text style={styles.allocLabel}>Remaining</Text>
-                  </View>
+              {/* EVENT: the whole hotel is booked for its dates */}
+              {isEvent && isActive && (
+                <View style={[styles.eventHotelBox, !wholeHotel && styles.eventHotelBoxWarn]}>
+                  <Icon
+                    name={wholeHotel ? 'check-circle' : 'alert-triangle'}
+                    size={16}
+                    color={wholeHotel ? '#047857' : colors.warning}
+                  />
+                  <Text style={[styles.eventHotelText, !wholeHotel && { color: colors.warning }]}>
+                    {wholeHotel
+                      ? `Whole hotel booked (${b.roomIds?.length || b.totalRooms || hotelRoomCount} rooms). Sold out for these dates.`
+                      : `Only ${b.roomIds?.length || 0} of ${hotelRoomCount} rooms are held for this event. Tap "Book Whole Hotel".`}
+                  </Text>
                 </View>
               )}
 
@@ -388,13 +427,15 @@ export const AdvanceBookingScreen: React.FC = () => {
                     {formatDate(b.checkInDate)}, {hotelCheckIn} → {formatDate(b.checkOutDate)}, {hotelCheckOut} ({b.nightsCount} {b.nightsCount === 1 ? 'Night' : 'Nights'})
                   </Text>
                 </View>
-                <View style={styles.stayRow}>
-                  <Icon name="bed" size={14} color={colors.primaryNavy} />
-                  <Text style={[styles.stayText, { fontWeight: '700', color: colors.primaryNavy }]}>
-                    {roomsCount} {roomsCount === 1 ? 'Room' : 'Rooms'} Booked{b.roomCategory ? ` • ${b.roomCategory}` : ''}
-                  </Text>
-                </View>
-                {b.roomNumbers && b.roomNumbers.length ? (
+                {!isEvent ? (
+                  <View style={styles.stayRow}>
+                    <Icon name="bed" size={14} color={colors.primaryNavy} />
+                    <Text style={[styles.stayText, { fontWeight: '700', color: colors.primaryNavy }]}>
+                      {roomsCount} {roomsCount === 1 ? 'Room' : 'Rooms'} Booked
+                    </Text>
+                  </View>
+                ) : null}
+                {isEvent ? null : b.roomNumbers && b.roomNumbers.length ? (
                   <Text style={styles.roomListText}>Rooms: {roomList(b.roomNumbers)}</Text>
                 ) : b.status === 'confirmed' || b.status === 'pending' ? (
                   <View style={styles.noRoomsWarn}>
@@ -415,7 +456,7 @@ export const AdvanceBookingScreen: React.FC = () => {
               {/* Financial Breakdown */}
               <View style={styles.financeBox}>
                 <View style={styles.financeRow}>
-                  <Text style={styles.financeLabel}>Total Booking Amount:</Text>
+                  <Text style={styles.financeLabel}>{isEvent ? 'Event Amount:' : 'Total Booking Amount:'}</Text>
                   <Text style={styles.financeVal}>{formatCurrency(b.totalAmount)}</Text>
                 </View>
                 <View style={styles.financeRow}>
@@ -434,16 +475,17 @@ export const AdvanceBookingScreen: React.FC = () => {
 
               {/* Action Buttons */}
               <View style={styles.actionsRow}>
-                {isEvent && rem > 0 && isActive && hasRooms && (
+                {isEvent && isActive && !wholeHotel && (
                   <TouchableOpacity
                     style={styles.allocateBtn}
-                    onPress={() => openRoomsPicker(b)}
+                    onPress={() => handleBlockWholeHotel(b)}
+                    disabled={blockingId === b.id}
                   >
-                    <Icon name="plus" size={14} color="#7C3AED" />
-                    <Text style={styles.allocateBtnText}>Allocate More Rooms</Text>
+                    <Icon name="hotel" size={14} color="#7C3AED" />
+                    <Text style={styles.allocateBtnText}>{blockingId === b.id ? 'Booking…' : 'Book Whole Hotel'}</Text>
                   </TouchableOpacity>
                 )}
-                {isActive && !(isEvent && rem > 0 && hasRooms) && (
+                {!isEvent && isActive && (
                   <TouchableOpacity style={styles.allocateBtn} onPress={() => openRoomsPicker(b)}>
                     <Icon name="bed" size={14} color="#7C3AED" />
                     <Text style={styles.allocateBtnText}>{hasRooms ? 'Change Rooms' : 'Choose Rooms'}</Text>
@@ -488,7 +530,7 @@ export const AdvanceBookingScreen: React.FC = () => {
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
-                {bookingType === 'normal' ? 'New Room Reservation' : 'New Event Room Booking'}
+                {bookingType === 'normal' ? 'New Room Reservation' : 'New Event Booking'}
               </Text>
               <TouchableOpacity
                 onPress={() => !submitting && setShowAddModal(false)}
@@ -548,107 +590,106 @@ export const AdvanceBookingScreen: React.FC = () => {
                 />
               </View>
 
-              {/* Event Room Counts */}
               {bookingType === 'event' ? (
-                <View style={styles.halfRow}>
-                  <Input
-                    label={`Total Rooms Needed * (max ${hotelRoomCount})`}
-                    placeholder="e.g. 70"
-                    value={requiredRooms}
-                    onChangeText={setRequiredRooms}
-                    keyboardType="numeric"
-                    containerStyle={styles.halfInput}
-                  />
-                  <Input
-                    label="Rooms Allocated Now"
-                    placeholder="same as needed"
-                    value={allocatedRooms}
-                    onChangeText={setAllocatedRooms}
-                    keyboardType="numeric"
-                    containerStyle={styles.halfInput}
-                  />
-                </View>
-              ) : (
-                <View style={styles.halfRow}>
-                  <Input
-                    label={`Number of Rooms * (max ${hotelRoomCount})`}
-                    value={totalRoomsCount}
-                    onChangeText={setTotalRoomsCount}
-                    keyboardType="numeric"
-                    containerStyle={styles.halfInput}
-                  />
+                <>
+                  <View style={styles.eventHotelBox}>
+                    <Icon name="hotel" size={16} color="#047857" />
+                    <Text style={styles.eventHotelText}>
+                      An event books the whole hotel ({hotelRoomCount} rooms) for these dates. It can't overlap other
+                      bookings, and these dates will show as sold out.
+                    </Text>
+                  </View>
+                  <View style={styles.halfRow}>
+                    <Input
+                      label="Event Amount (₹) *"
+                      placeholder="e.g. 250000"
+                      value={eventAmount}
+                      onChangeText={setEventAmount}
+                      keyboardType="numeric"
+                      containerStyle={styles.halfInput}
+                    />
+                    <Input
+                      label="Advance Amount (₹)"
+                      value={advanceAmount}
+                      onChangeText={setAdvanceAmount}
+                      keyboardType="numeric"
+                      containerStyle={styles.halfInput}
+                    />
+                  </View>
                   <Input
                     label="Number of Guests"
                     value={adults}
                     onChangeText={setAdults}
                     keyboardType="numeric"
-                    containerStyle={styles.halfInput}
                   />
-                </View>
-              )}
+                </>
+              ) : (
+                <>
+                  <View style={styles.halfRow}>
+                    <Input
+                      label={`Number of Rooms * (max ${hotelRoomCount})`}
+                      value={totalRoomsCount}
+                      onChangeText={setTotalRoomsCount}
+                      keyboardType="numeric"
+                      containerStyle={styles.halfInput}
+                    />
+                    <Input
+                      label="Number of Guests"
+                      value={adults}
+                      onChangeText={setAdults}
+                      keyboardType="numeric"
+                      containerStyle={styles.halfInput}
+                    />
+                  </View>
 
-              {/* Room Type Selector */}
-              <Text style={styles.formSectionLabel}>Room Type *</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.roomTypeScroll}>
-                {roomTypeOptions.map((rt) => (
-                  <TouchableOpacity
-                    key={rt}
-                    style={[styles.typePill, roomType === rt && styles.typePillActive]}
-                    onPress={() => setRoomType(rt)}
-                  >
-                    <Text style={[styles.typePillText, roomType === rt && styles.typePillTextActive]}>
-                      {rt}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-
-              {/* Which rooms to block */}
-              <Text style={styles.formSectionLabel}>Rooms to Block *</Text>
-              <View style={styles.roomsBox}>
-                {formRoomIds && formRoomIds.length ? (
-                  <Text style={styles.roomsBoxText}>
-                    {formRoomIds.length} chosen:{' '}
-                    {roomList(
-                      rooms
-                        .filter((r) => formRoomIds.includes(r.id))
-                        .map((r) => r.roomNumber)
+                  {/* Which rooms to block */}
+                  <Text style={styles.formSectionLabel}>Rooms to Block *</Text>
+                  <View style={styles.roomsBox}>
+                    {formRoomIds && formRoomIds.length ? (
+                      <Text style={styles.roomsBoxText}>
+                        {formRoomIds.length} chosen:{' '}
+                        {roomList(
+                          rooms
+                            .filter((r) => formRoomIds.includes(r.id))
+                            .map((r) => r.roomNumber)
+                        )}
+                      </Text>
+                    ) : (
+                      <Text style={styles.roomsBoxText}>
+                        Auto: the first free rooms for these dates. They are blocked for this booking.
+                      </Text>
                     )}
-                  </Text>
-                ) : (
-                  <Text style={styles.roomsBoxText}>
-                    Auto: the first free rooms for these dates ({roomType} first). They are blocked for this booking.
-                  </Text>
-                )}
-                <View style={styles.roomsBoxActions}>
-                  <TouchableOpacity style={styles.allocateBtn} onPress={() => setShowFormPicker(true)}>
-                    <Icon name="bed" size={14} color="#7C3AED" />
-                    <Text style={styles.allocateBtnText}>{formRoomIds ? 'Change Rooms' : 'Choose Rooms Myself'}</Text>
-                  </TouchableOpacity>
-                  {formRoomIds ? (
-                    <TouchableOpacity style={styles.cancelBtn} onPress={() => setFormRoomIds(null)}>
-                      <Text style={styles.cancelBtnText}>Use Auto</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-              </View>
+                    <View style={styles.roomsBoxActions}>
+                      <TouchableOpacity style={styles.allocateBtn} onPress={() => setShowFormPicker(true)}>
+                        <Icon name="bed" size={14} color="#7C3AED" />
+                        <Text style={styles.allocateBtnText}>{formRoomIds ? 'Change Rooms' : 'Choose Rooms Myself'}</Text>
+                      </TouchableOpacity>
+                      {formRoomIds ? (
+                        <TouchableOpacity style={styles.cancelBtn} onPress={() => setFormRoomIds(null)}>
+                          <Text style={styles.cancelBtnText}>Use Auto</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  </View>
 
-              <View style={styles.halfRow}>
-                <Input
-                  label="Room Rate / Night (₹)"
-                  value={roomPrice}
-                  onChangeText={setRoomPrice}
-                  keyboardType="numeric"
-                  containerStyle={styles.halfInput}
-                />
-                <Input
-                  label="Advance Amount (₹)"
-                  value={advanceAmount}
-                  onChangeText={setAdvanceAmount}
-                  keyboardType="numeric"
-                  containerStyle={styles.halfInput}
-                />
-              </View>
+                  <View style={styles.halfRow}>
+                    <Input
+                      label="Room Rate / Night (₹)"
+                      value={roomPrice}
+                      onChangeText={setRoomPrice}
+                      keyboardType="numeric"
+                      containerStyle={styles.halfInput}
+                    />
+                    <Input
+                      label="Advance Amount (₹)"
+                      value={advanceAmount}
+                      onChangeText={setAdvanceAmount}
+                      keyboardType="numeric"
+                      containerStyle={styles.halfInput}
+                    />
+                  </View>
+                </>
+              )}
 
               {/* Payment Method */}
               <Text style={styles.formSectionLabel}>Advance Payment Mode *</Text>
@@ -678,7 +719,7 @@ export const AdvanceBookingScreen: React.FC = () => {
                   submitting
                     ? 'Saving to Database...'
                     : bookingType === 'event'
-                    ? 'Confirm Event Room Booking'
+                    ? 'Confirm Event Booking (Whole Hotel)'
                     : 'Confirm Room Booking'
                 }
                 loading={submitting}
@@ -699,17 +740,11 @@ export const AdvanceBookingScreen: React.FC = () => {
           checkInDate={checkInDate}
           checkOutDate={checkOutDate}
           initialSelected={formRoomIds || []}
-          needed={
-            bookingType === 'event'
-              ? parseInt(allocatedRooms, 10) || parseInt(requiredRooms, 10) || undefined
-              : parseInt(totalRoomsCount, 10) || undefined
-          }
-          preferCategory={roomType}
+          needed={parseInt(totalRoomsCount, 10) || undefined}
           saveLabel="Use These Rooms"
           onSave={(ids) => {
             setFormRoomIds(ids);
-            if (bookingType === 'event') setAllocatedRooms(String(ids.length));
-            else setTotalRoomsCount(String(ids.length));
+            setTotalRoomsCount(String(ids.length));
             setShowFormPicker(false);
           }}
           onClose={() => setShowFormPicker(false)}
@@ -726,8 +761,7 @@ export const AdvanceBookingScreen: React.FC = () => {
         checkOutDate={roomsTarget?.checkOutDate || addDays(istToday(), 1)}
         excludeBookingId={roomsTarget?.id}
         initialSelected={roomsTarget?.roomIds || []}
-        needed={roomsTarget ? roomsTarget.requiredRooms || roomsTarget.totalRooms || roomsTarget.allocatedRooms || 1 : undefined}
-        preferCategory={roomsTarget?.roomCategory}
+        needed={roomsTarget ? roomsTarget.totalRooms || roomsTarget.allocatedRooms || 1 : undefined}
         saving={savingRooms}
         onSave={handleSaveRooms}
         onClose={() => setRoomsTarget(null)}
@@ -737,6 +771,19 @@ export const AdvanceBookingScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  eventHotelBox: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+    alignItems: 'flex-start',
+    backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
+    borderWidth: 1,
+    borderRadius: borderRadius.md,
+    padding: spacing.sm,
+    marginBottom: spacing.md,
+  },
+  eventHotelBoxWarn: { backgroundColor: colors.warningLight, borderColor: colors.warningBorder },
+  eventHotelText: { ...typography.caption, color: '#047857', flex: 1, fontWeight: '600' },
   roomListText: {
     ...typography.caption,
     color: colors.primaryNavy,

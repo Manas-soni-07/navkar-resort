@@ -17,6 +17,9 @@ import { MobileRouter } from './router';
 import pool from './db';
 import * as XLSX from 'xlsx';
 
+/** GST on every bill (client decision 8 Dec 2026: 5%, was 18%). */
+const GST_RATE = 0.05;
+
 const router = new MobileRouter();
 
 // Helper to sanitize input and validate hotel access
@@ -567,7 +570,7 @@ router.post('/bookings', async (req, res) => {
 
       const folioId = `fol-${Date.now()}`;
       const invoiceNum = `INV-2026-${Math.floor(10000 + Math.random() * 90000)}`;
-      const tax = Math.round(totalAmount * 0.18);
+      const tax = Math.round(totalAmount * GST_RATE);
       const grandTotal = totalAmount + tax;
       const balance = Math.max(0, grandTotal - depositPaid);
 
@@ -588,7 +591,7 @@ router.post('/bookings', async (req, res) => {
           guestName,
           roomNumber || '104',
           JSON.stringify([
-            { description: `${req.body.roomCategory || roomType || 'Room'} Stay`, amount: totalAmount, category: 'Room Charge' },
+            { description: (req.body.bookingType === 'event' ? 'Event' : 'Room Rent'), amount: totalAmount, category: 'Room Charge' },
           ]),
         ]
       );
@@ -667,7 +670,7 @@ router.post('/bookings/walk-in', async (req, res) => {
 
     const folioId = `fol-${Date.now()}`;
     const invoiceNum = `INV-2026-${Math.floor(10000 + Math.random() * 90000)}`;
-    const tax = Math.round(totalAmt * 0.18);
+    const tax = Math.round(totalAmt * GST_RATE);
     const grandTotal = totalAmt + tax;
     const balance = Math.max(0, grandTotal - deposit);
 
@@ -688,7 +691,7 @@ router.post('/bookings/walk-in', async (req, res) => {
         guestName,
         roomNumber,
         JSON.stringify([
-          { id: `ch-${Date.now()}`, description: `${roomCategory || 'Room Rent'}`, category: 'room', amount: totalAmt, date: checkInDate },
+          { id: `ch-${Date.now()}`, description: 'Room Rent', category: 'room', amount: totalAmt, date: checkInDate },
         ]),
       ]
     );
@@ -787,7 +790,7 @@ router.patch('/bookings/:id/checkin', async (req, res) => {
       const folioId = `fol-${Date.now()}`;
       const invoiceNum = `INV-2026-${Math.floor(10000 + Math.random() * 90000)}`;
       const total = parseFloat(b.totalAmount || 2500);
-      const tax = Math.round(total * 0.18);
+      const tax = Math.round(total * GST_RATE);
       const grandTotal = total + tax;
       const paid = parseFloat(b.depositPaid || 0);
       const balance = Math.max(0, grandTotal - paid);
@@ -809,7 +812,7 @@ router.patch('/bookings/:id/checkin', async (req, res) => {
           b.guestName,
           targetRoomNumber,
           JSON.stringify([
-            { id: `ch-${Date.now()}`, description: `${b.roomType || 'Room Rent'}`, category: 'room', amount: total, date: new Date().toISOString().split('T')[0] },
+            { id: `ch-${Date.now()}`, description: b.bookingType === 'event' ? 'Event' : 'Room Rent', category: 'room', amount: total, date: new Date().toISOString().split('T')[0] },
           ]),
         ]
       );
@@ -834,7 +837,7 @@ router.patch('/bookings/:id/checkout', async (req, res) => {
     if (b.roomId) {
       await pool.query(
         `UPDATE rooms 
-         SET status = 'CLEANING', housekeepingStatus = 'dirty', currentGuestName = NULL, currentBookingId = NULL, updatedAt = NOW() 
+         SET status = 'AVAILABLE', housekeepingStatus = 'clean', currentGuestName = NULL, currentBookingId = NULL, updatedAt = NOW() 
          WHERE id = ?`,
         [b.roomId]
       );
@@ -1379,7 +1382,7 @@ router.get('/folios', async (req, res) => {
         status: isSettled ? 'settled' : 'open',
         items,
         subtotal: parseFloat(inv.subtotal || total * 0.85),
-        taxAmount: parseFloat(inv.taxAmount || total * 0.18),
+        taxAmount: parseFloat(inv.taxAmount || total * GST_RATE),
         totalAmount: total,
         paidAmount: paid,
         balanceDue: balance,
@@ -1419,7 +1422,7 @@ router.post('/folios/:id/items', async (req, res) => {
 
     items.push(newItem);
     const subtotal = items.reduce((sum, it) => sum + it.amount, 0);
-    const tax = Math.round(subtotal * 0.18);
+    const tax = Math.round(subtotal * GST_RATE);
     const total = subtotal + tax;
     const balance = Math.max(0, total - parseFloat(inv.paidAmount || 0));
 
@@ -1591,7 +1594,7 @@ router.post('/spa/bookings', async (req, res) => {
     const id = `sb-${Date.now()}`;
     const ref = `SPA-2026-${Math.floor(100 + Math.random() * 900)}`;
     const cost = parseFloat(price) || 4500;
-    const gst = Math.round(cost * 0.18);
+    const gst = Math.round(cost * GST_RATE);
     const total = cost + gst;
 
     await pool.query(
@@ -1634,7 +1637,7 @@ router.post('/concierge/bookings', async (req, res) => {
     const id = `cb-${Date.now()}`;
     const ref = `CON-2026-${Math.floor(100 + Math.random() * 900)}`;
     const total = parseFloat(totalAmount) || 3200;
-    const gst = Math.round(total * 0.18);
+    const gst = Math.round(total * GST_RATE);
 
     await pool.query(
       `INSERT INTO concierge_bookings (id, hotelId, bookingRef, roomNumber, guestName, serviceTitle, category, driverOrGuideName, vehicleOrVesselNumber, pickupTime, date, numberOfGuests, totalAmount, gstAmount, status, notes, createdAt)

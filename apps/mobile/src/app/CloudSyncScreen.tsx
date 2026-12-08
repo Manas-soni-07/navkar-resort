@@ -20,6 +20,7 @@ import { Icon } from '../components/common/Icon';
 import { Button } from '../components/common/Button';
 import { cloudSyncService, ClusterHealthInfo, SyncSummaryResponse } from '../services/cloudSyncService';
 import { apiConfig } from '../config/apiConfig';
+import { GST_RATE, GST_LABEL, GST_SPLIT_LABEL, GST_PERCENT_LABEL } from '../config/tax';
 
 export const CloudSyncScreen: React.FC = () => {
   const { goBack } = useNavigation();
@@ -217,7 +218,7 @@ export const CloudSyncScreen: React.FC = () => {
 
           <View style={styles.paramRow}>
             <Text style={styles.paramKey}>Indian Taxation Engine:</Text>
-            <Text style={styles.paramVal}>GST 18% (CGST 9% + SGST 9%)</Text>
+            <Text style={styles.paramVal}>{GST_SPLIT_LABEL}</Text>
           </View>
 
           <View style={styles.paramRow}>

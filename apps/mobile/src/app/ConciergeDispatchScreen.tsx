@@ -23,6 +23,7 @@ import { Icon } from '../components/common/Icon';
 import { Button } from '../components/common/Button';
 import { formatCurrency } from '../utils/formatters';
 import { ConciergeBooking, ExcursionPackage } from '../types/hotel';
+import { GST_RATE, GST_LABEL, GST_SPLIT_LABEL, GST_PERCENT_LABEL } from '../config/tax';
 
 export const ConciergeDispatchScreen: React.FC = () => {
   const { goBack } = useNavigation();
@@ -216,7 +217,7 @@ export const ConciergeDispatchScreen: React.FC = () => {
             <Text style={styles.metricVal}>
               {formatCurrency(metrics.totalPipeline)}
             </Text>
-            <Text style={styles.metricSub}>18% GST Accounted</Text>
+            <Text style={styles.metricSub}>{GST_PERCENT_LABEL} GST Accounted</Text>
           </View>
 
           <View style={styles.metricCard}>
@@ -349,7 +350,7 @@ export const ConciergeDispatchScreen: React.FC = () => {
                 {/* Financials & Action Buttons */}
                 <View style={styles.financialsRow}>
                   <View>
-                    <Text style={styles.amountLabel}>TOTAL FOLIO FARE (18% GST)</Text>
+                    <Text style={styles.amountLabel}>TOTAL FOLIO FARE ({GST_PERCENT_LABEL} GST)</Text>
                     <Text style={styles.amountVal}>
                       {formatCurrency(booking.totalAmount)}
                     </Text>
@@ -603,13 +604,13 @@ export const ConciergeDispatchScreen: React.FC = () => {
                     </Text>
                   </View>
                   <View style={styles.priceRow}>
-                    <Text style={styles.priceLabel}>GST @ 18% (Transport & Tour)</Text>
+                    <Text style={styles.priceLabel}>GST @ {GST_PERCENT_LABEL} (Transport & Tour)</Text>
                     <Text style={styles.priceVal}>
                       {formatCurrency(
                         Math.round(
                           (parseInt(guestCountStr, 10) || 1) *
                             selectedExcursion.pricePerPerson *
-                            0.18
+                            GST_RATE
                         )
                       )}
                     </Text>

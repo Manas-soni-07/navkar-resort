@@ -23,6 +23,7 @@ import { Icon } from '../components/common/Icon';
 import { Button } from '../components/common/Button';
 import { formatCurrency } from '../utils/formatters';
 import { SpaBooking, SpaTreatment } from '../types/hotel';
+import { GST_RATE, GST_LABEL, GST_SPLIT_LABEL, GST_PERCENT_LABEL } from '../config/tax';
 
 export const AyurvedicSpaScreen: React.FC = () => {
   const { goBack } = useNavigation();
@@ -239,7 +240,7 @@ export const AyurvedicSpaScreen: React.FC = () => {
             <Text style={styles.metricVal}>
               {formatCurrency(metrics.totalRevenue)}
             </Text>
-            <Text style={styles.metricSub}>18% GST Included</Text>
+            <Text style={styles.metricSub}>{GST_PERCENT_LABEL} GST Included</Text>
           </View>
 
           <View style={styles.metricCard}>
@@ -364,7 +365,7 @@ export const AyurvedicSpaScreen: React.FC = () => {
                 {/* Financials & Folio Indicator */}
                 <View style={styles.financialsRow}>
                   <View>
-                    <Text style={styles.amountLabel}>FOLIO CHARGE (INCL. 18% GST)</Text>
+                    <Text style={styles.amountLabel}>FOLIO CHARGE (INCL. {GST_PERCENT_LABEL} GST)</Text>
                     <Text style={styles.amountVal}>
                       {formatCurrency(session.totalAmount)}
                     </Text>
@@ -634,10 +635,10 @@ export const AyurvedicSpaScreen: React.FC = () => {
                   </View>
                   <View style={styles.priceRow}>
                     <Text style={styles.priceLabel}>
-                      GST @ 18% (CGST 9% + SGST 9%)
+                      {GST_SPLIT_LABEL}
                     </Text>
                     <Text style={styles.priceVal}>
-                      {formatCurrency(Math.round(selectedTreatment.price * 0.18))}
+                      {formatCurrency(Math.round(selectedTreatment.price * GST_RATE))}
                     </Text>
                   </View>
                   <View style={[styles.priceRow, styles.priceRowTotal]}>

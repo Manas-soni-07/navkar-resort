@@ -312,8 +312,9 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
   // Free right now: not occupied / cleaning / under repair, and not held today by an
   // advance or event booking.
   const availableRooms = useMemo(() => {
-    const held = hotelService.getReservations(rooms, bookings, todayStr).byRoom;
-    return rooms.filter((r) => r.status === 'available' && !held.has(r.id));
+    // Free today: not held by a checked-in guest or by an advance / event booking.
+    const states = hotelService.getRoomStates(rooms, bookings, todayStr);
+    return rooms.filter((r) => !states.has(r.id));
   }, [rooms, bookings, todayStr]);
 
   const todayArrivals = useMemo(

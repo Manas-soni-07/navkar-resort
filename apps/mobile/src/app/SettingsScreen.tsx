@@ -23,6 +23,7 @@ import { Card } from '../components/common/Card';
 import { Badge } from '../components/common/Badge';
 import { Icon } from '../components/common/Icon';
 import { Button } from '../components/common/Button';
+import { GST_RATE, GST_LABEL, GST_SPLIT_LABEL, GST_PERCENT_LABEL } from '../config/tax';
 
 export const SettingsScreen: React.FC = () => {
   const { goBack, navigate } = useNavigation();
@@ -89,7 +90,7 @@ export const SettingsScreen: React.FC = () => {
           </View>
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Tax & Currency Regime:</Text>
-            <Text style={styles.infoVal}>Indian Rupee (₹) • GST 18%</Text>
+            <Text style={styles.infoVal}>Indian Rupee (₹) • GST {GST_PERCENT_LABEL}</Text>
           </View>
         </Card>
 

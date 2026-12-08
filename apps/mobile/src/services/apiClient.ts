@@ -457,6 +457,21 @@ export class ApiClient {
     });
   }
 
+  /** Event: book every room of the hotel for the event dates (refused if other bookings overlap). */
+  public async blockWholeHotel(bookingId: string): Promise<{ success: boolean; allocatedRooms: number; roomNumbers: string[] }> {
+    return this.request(`/bookings/${bookingId}/block-hotel`, { method: "PATCH", body: JSON.stringify({}) });
+  }
+
+  /** Planned leave days (status on_leave) between two dates, for one hotel or "all". */
+  public async getLeave(hotelId: string, from: string, to: string): Promise<{ staffId: string; date: string }[]> {
+    return this.request(`/leave?hotelId=${encodeURIComponent(hotelId)}&from=${from}&to=${to}`);
+  }
+
+  /** Set a staff member's planned leave days within [from, to] (days not listed are cleared). */
+  public async setStaffLeave(staffId: string, from: string, to: string, dates: string[]): Promise<{ success: boolean; dates: string[] }> {
+    return this.request(`/staff/${staffId}/leave`, { method: "PUT", body: JSON.stringify({ from, to, dates }) });
+  }
+
   /** Add rooms to an event / group booking (saved on the server). */
   public async allocateEventRooms(
     bookingId: string,

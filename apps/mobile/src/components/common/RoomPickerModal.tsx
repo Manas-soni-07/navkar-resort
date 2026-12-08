@@ -90,9 +90,7 @@ export const RoomPickerModal: React.FC<Props> = ({
   const autoPick = () => {
     const target = needed || selected.length || 1;
     const free = hotelRooms.filter((r) => freeIds.has(r.id) && !selected.includes(r.id));
-    const preferred = preferCategory ? free.filter((r) => r.category === preferCategory) : [];
-    const rest = free.filter((r) => !preferred.includes(r));
-    const extra = [...preferred, ...rest].slice(0, Math.max(0, target - selected.length)).map((r) => r.id);
+    const extra = free.slice(0, Math.max(0, target - selected.length)).map((r) => r.id);
     setSelected([...selected, ...extra]);
   };
 
@@ -153,7 +151,7 @@ export const RoomPickerModal: React.FC<Props> = ({
                           {r.roomNumber}
                         </Text>
                         <Text style={[styles.chipSub, isSel && styles.chipSubSelected]} numberOfLines={1}>
-                          {isFree ? r.category : reason(r)}
+                          {isFree ? `₹${r.ratePerNight}` : reason(r)}
                         </Text>
                       </TouchableOpacity>
                     );

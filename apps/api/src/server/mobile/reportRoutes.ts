@@ -34,7 +34,6 @@ export const GUEST_FIELDS: GuestField[] = [
   { key: 'checkOutDate', label: 'Check-out Date', group: 'Stay', default: true },
   { key: 'nights', label: 'Nights', group: 'Stay', default: true },
   { key: 'roomNumber', label: 'Room No.', group: 'Stay', default: true },
-  { key: 'roomType', label: 'Room Type', group: 'Stay', default: true },
   { key: 'rooms', label: 'No. of Rooms', group: 'Stay', default: true },
   { key: 'bookingStatus', label: 'Status', group: 'Stay', default: false },
   { key: 'totalAmount', label: 'Total Amount (₹)', group: 'Payment', default: false },

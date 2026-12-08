@@ -22,6 +22,7 @@ import { Icon } from '../components/common/Icon';
 import { Button } from '../components/common/Button';
 import { formatCurrency, roomNoLabel } from '../utils/formatters';
 import { ChargeCategory, FolioStatus } from '../types/hotel';
+import { GST_RATE, GST_LABEL, GST_SPLIT_LABEL, GST_PERCENT_LABEL } from '../config/tax';
 
 export const BillingFoliosScreen: React.FC = () => {
   const { goBack } = useNavigation();
@@ -183,7 +184,7 @@ Status: ${receiptFolio.status.toUpperCase()}
 ${receiptFolio.items.map((i) => `${i.description}: ₹ ${i.amount.toLocaleString('en-IN')}`).join('\n')}
 ------------------------------
 Subtotal: ₹ ${receiptFolio.subtotal.toLocaleString('en-IN')}
-GST (18%): ₹ ${receiptFolio.taxAmount.toLocaleString('en-IN')}
+${GST_LABEL}: ₹ ${receiptFolio.taxAmount.toLocaleString('en-IN')}
 Total Billed: ₹ ${receiptFolio.totalAmount.toLocaleString('en-IN')}
 Amount Paid: ₹ ${receiptFolio.paidAmount.toLocaleString('en-IN')}
 Balance Due: ₹ ${receiptFolio.balanceDue.toLocaleString('en-IN')}
@@ -385,7 +386,7 @@ Thank you for staying at ${hName}!`;
                     <Text style={styles.calcValue}>₹ {folio.subtotal.toLocaleString('en-IN')}</Text>
                   </View>
                   <View style={styles.calcRow}>
-                    <Text style={styles.calcLabel}>GST (18% CGST + SGST):</Text>
+                    <Text style={styles.calcLabel}>{GST_SPLIT_LABEL}:</Text>
                     <Text style={styles.calcValue}>₹ {folio.taxAmount.toLocaleString('en-IN')}</Text>
                   </View>
                   <View style={styles.calcRow}>
@@ -593,7 +594,7 @@ Thank you for staying at ${hName}!`;
                   </Text>
                 </View>
                 <View style={styles.receiptTotalRow}>
-                  <Text style={styles.receiptTotalLabel}>GST (18%):</Text>
+                  <Text style={styles.receiptTotalLabel}>{GST_LABEL}:</Text>
                   <Text style={styles.receiptTotalAmt}>
                     ₹ {receiptFolio.taxAmount.toLocaleString('en-IN')}
                   </Text>

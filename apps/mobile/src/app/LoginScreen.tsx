@@ -305,7 +305,7 @@ export const LoginScreen: React.FC = () => {
 
           {/* Footer Branding */}
           <Text style={styles.footerNote}>
-            Guest Book v1.8 • Hotel Check-in Software
+            Guest Book v1.9 • Hotel Check-in Software
           </Text>
         </ScrollView>
       </KeyboardAvoidingView>

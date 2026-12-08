@@ -20,6 +20,7 @@ import { Icon } from '../components/common/Icon';
 import { Button } from '../components/common/Button';
 import { formatCurrency } from '../utils/formatters';
 import { DiningOrder, DiningOrderItem } from '../types/hotel';
+import { GST_RATE, GST_LABEL, GST_SPLIT_LABEL, GST_PERCENT_LABEL } from '../config/tax';
 
 export const InRoomDiningScreen: React.FC = () => {
   const { goBack } = useNavigation();
@@ -103,7 +104,7 @@ export const InRoomDiningScreen: React.FC = () => {
       }
     });
 
-    const gstAmount = Math.round(subtotal * 0.18);
+    const gstAmount = Math.round(subtotal * GST_RATE);
     const totalAmount = subtotal + gstAmount;
 
     return {
@@ -210,7 +211,7 @@ export const InRoomDiningScreen: React.FC = () => {
       <Header
         title="In-Room Dining (KOT)"
         subtitle={selectedHotel.name}
-        hotelBadge="18% GST FOLIO SYNC"
+        hotelBadge={`${GST_PERCENT_LABEL} GST FOLIO SYNC`}
         showBack
         onBack={goBack}
       />
@@ -381,7 +382,7 @@ export const InRoomDiningScreen: React.FC = () => {
                     </View>
                     <View style={styles.billRow}>
                       <Text style={styles.billLabel}>
-                        GST @ 18% (CGST 9% + SGST 9%)
+                        {GST_SPLIT_LABEL}
                       </Text>
                       <Text style={styles.billVal}>
                         {formatCurrency(order.gstAmount)}
@@ -553,7 +554,7 @@ export const InRoomDiningScreen: React.FC = () => {
               </View>
 
               <View style={styles.cartSummaryRow}>
-                <Text style={styles.cartGstLabel}>GST (18% Indian Hospitality)</Text>
+                <Text style={styles.cartGstLabel}>{GST_LABEL}</Text>
                 <Text style={styles.cartGstVal}>
                   {formatCurrency(cartSummary.gstAmount)}
                 </Text>
