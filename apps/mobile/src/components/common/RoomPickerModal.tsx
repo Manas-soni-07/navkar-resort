@@ -86,7 +86,7 @@ export const RoomPickerModal: React.FC<Props> = ({
   const toggle = (id: string) =>
     setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
 
-  /** Fill up to `needed` with free rooms, preferring the requested room type. */
+  /** Fill up to `needed` with free rooms, in board order. */
   const autoPick = () => {
     const target = needed || selected.length || 1;
     const free = hotelRooms.filter((r) => freeIds.has(r.id) && !selected.includes(r.id));
@@ -96,7 +96,7 @@ export const RoomPickerModal: React.FC<Props> = ({
 
   const freeCount = freeIds.size;
   const reason = (r: Room) =>
-    r.status === 'maintenance' ? 'Repair' : r.status === 'occupied' ? 'Occupied' : r.status === 'cleaning' ? 'Cleaning' : 'Booked';
+    r.status === 'occupied' ? 'Occupied' : 'Booked';
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>

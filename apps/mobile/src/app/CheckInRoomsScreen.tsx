@@ -2,7 +2,7 @@
  * ResortOS - Check-In, Check-Out & Room Operations
  * Fast walk-in check-in with dynamic date-based room selection,
  * detailed check-out billing settlement, room reassignment,
- * and complete room lifecycle management (Available -> Occupied -> Cleaning -> Available).
+ * and the room board (a room is available unless a booking covers that day).
  */
 
 import React, { useState, useMemo, useEffect } from 'react';
@@ -112,7 +112,6 @@ export const CheckInRoomsScreen: React.FC = () => {
   const [walkInGuestsCount, setWalkInGuestsCount] = useState('2');
   const [walkInCheckInDate, setWalkInCheckInDate] = useState(todayStr);
   const [walkInCheckOutDate, setWalkInCheckOutDate] = useState(tomorrowStr);
-  const [walkInRoomType, setWalkInRoomType] = useState('Deluxe Room');
   const [walkInRoomIds, setWalkInRoomIds] = useState<string[]>([]);
   const [walkInRoomsCount, setWalkInRoomsCount] = useState('1');
   const [walkInAdvance, setWalkInAdvance] = useState('2500');
@@ -305,13 +304,11 @@ export const CheckInRoomsScreen: React.FC = () => {
     setWalkInRoomIds([...walkInRoomIds, room.id]);
   };
 
-  // Fill the remaining rooms with free ones (same room type first).
+  // Fill the remaining rooms with free ones, in board order.
   const handleAutoPickWalkInRooms = () => {
     const need = walkInRoomsWanted - walkInRoomIds.length;
     if (need <= 0) return;
-    const prefer = selectedWalkInRooms[0]?.category;
-    const free = availableRoomsForWalkIn.filter((r) => !walkInRoomIds.includes(r.id));
-    const ordered = [...free.filter((r) => r.category === prefer), ...free.filter((r) => r.category !== prefer)];
+    const ordered = availableRoomsForWalkIn.filter((r) => !walkInRoomIds.includes(r.id));
     if (ordered.length < need) {
       Alert.alert('Not Enough Rooms', `Only ${ordered.length} more ${ordered.length === 1 ? 'room is' : 'rooms are'} free for these dates.`);
     }
@@ -331,13 +328,12 @@ export const CheckInRoomsScreen: React.FC = () => {
     setWalkInRoomIds((ids) => (ids.every((id) => free.has(id)) ? ids : ids.filter((id) => free.has(id))));
   }, [availableRoomsForWalkIn, walkInRoomIds]);
 
-  // Total = each chosen room's rate x nights; room type = the chosen rooms' types.
+  // Total = each chosen room's rate x nights.
   useEffect(() => {
     if (!showWalkInModal || selectedWalkInRooms.length === 0) return;
     const total = walkInRateSum * walkInNights;
     setWalkInTotalAmount(String(total));
     setWalkInAdvance(String(total));
-    setWalkInRoomType([...new Set(selectedWalkInRooms.map((r) => r.category))].join(' + '));
   }, [selectedWalkInRooms, walkInRateSum, walkInNights, showWalkInModal]);
 
   // Open Walk-in Modal with fresh defaults
@@ -360,7 +356,6 @@ export const CheckInRoomsScreen: React.FC = () => {
 
     if (firstAvail) {
       setWalkInRoomIds([firstAvail.id]);
-      setWalkInRoomType(firstAvail.category);
       setWalkInTotalAmount(firstAvail.ratePerNight.toString());
       setWalkInAdvance(firstAvail.ratePerNight.toString());
     } else {
@@ -419,7 +414,7 @@ export const CheckInRoomsScreen: React.FC = () => {
         guestName: walkInGuestName.trim(),
         guestPhone: walkInPhone.trim(),
         guestEmail: '', // walk-in form has no email field; don't invent one
-        roomCategory: selectedWalkInRoom.category,
+        roomCategory: 'Room',
         // Several rooms: the server holds them all, checks them all in and makes one bill.
         ...(isMultiRoom
           ? { roomIds: selectedWalkInRooms.map((r) => r.id), totalRooms: selectedWalkInRooms.length }

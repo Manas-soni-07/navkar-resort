@@ -90,7 +90,7 @@ export const CloudSyncScreen: React.FC = () => {
     { name: 'excursion_packages', label: 'Heritage Tour Packages', count: 3, icon: 'calendar', cat: 'Phase 6' },
     { name: 'shift_handovers', label: 'Shift Handover Logs', count: summary.counts.shiftHandovers, icon: 'clock', cat: 'Phase 6' },
     { name: 'hotels', label: 'Managed Palace Resorts', count: summary.counts.hotels, icon: 'building', cat: 'Core' },
-    { name: 'rooms', label: 'Suites & Heritage Rooms', count: summary.counts.rooms, icon: 'bed', cat: 'Core' },
+    { name: 'rooms', label: 'Rooms', count: summary.counts.rooms, icon: 'bed', cat: 'Core' },
     { name: 'users', label: 'Admin & Manager Roles', count: 2, icon: 'users', cat: 'Auth' },
     { name: 'organizations', label: 'Master Indian GSTIN Org', count: 1, icon: 'shield', cat: 'Gov' },
   ];

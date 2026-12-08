@@ -81,7 +81,7 @@ export const AdvanceBookingScreen: React.FC = () => {
   const [blockingId, setBlockingId] = useState<string | null>(null);
 
   // Additional Allocation Modal
-  // Rooms for a new booking: null = the server auto-picks free rooms (preferring the room type).
+  // Rooms for a new booking: null = the server auto-picks free rooms (in board order).
   const [formRoomIds, setFormRoomIds] = useState<string[] | null>(null);
   const [showFormPicker, setShowFormPicker] = useState(false);
   // Change / add rooms of an existing booking
