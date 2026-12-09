@@ -73,6 +73,11 @@ export class ApiClient {
     return apiConfig.getConfig();
   }
 
+  /** The signed-in user (null when signed out). */
+  public getCurrentUser(): CurrentUser | null {
+    return this.currentUser;
+  }
+
   public setAuth(token: string | null, user: CurrentUser | null) {
     this.authToken = token;
     this.currentUser = user;

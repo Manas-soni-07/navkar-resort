@@ -463,6 +463,14 @@ export function registerRoomAllocationRoutes(router: MobileRouter, _ctx: MobileC
   router.patch('/bookings/:id/checkout', async (req, res) => {
     await runLegacy('PATCH', req.path, req, res);
     if (res.statusCode >= 300) return;
+    // The check-out date becomes the day the guest really left (early or late), so
+    // "Today's Check-outs" and the records show the real departure day.
+    const today = istToday();
+    await pool.query(
+      `UPDATE bookings SET checkOutDate = ?, updatedAt = NOW()
+        WHERE id = ? AND DATE(checkOutDate) <> ? AND DATE(checkInDate) <= ?`,
+      [today, req.params.id, today, today]
+    );
     await pool.query(
       `UPDATE rooms r JOIN booking_rooms br ON br.roomId = r.id
           SET r.status = 'AVAILABLE', r.housekeepingStatus = 'clean', r.currentGuestName = NULL, r.currentBookingId = NULL, r.updatedAt = NOW()

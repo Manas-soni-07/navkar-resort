@@ -41,6 +41,7 @@ export const ManagerDashboardScreen: React.FC = () => {
     folios,
     currentUser,
     logout,
+    todayStr,
   } = useHotel();
 
   // Enforce single-hotel data isolation
@@ -52,20 +53,6 @@ export const ManagerDashboardScreen: React.FC = () => {
 
   const [activeBottomTab, setActiveBottomTab] = useState<'checkins' | 'checkouts' | 'recent'>('checkins');
 
-  // Indian standard date
-  const todayStr = useMemo(() => {
-    try {
-      const formatter = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Kolkata',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      });
-      return formatter.format(new Date());
-    } catch {
-      return new Date().toISOString().split('T')[0];
-    }
-  }, []);
 
   // Filter isolated data strictly for assigned hotel
   const hotelRooms = useMemo(() => rooms.filter((r) => r.hotelId === hotelId), [rooms, hotelId]);
@@ -77,17 +64,12 @@ export const ManagerDashboardScreen: React.FC = () => {
     // 70 for Navkar Palace, 15 for The Villa
     // Available = free now and not held today by an advance / event booking.
     const { totalRooms, occupiedRooms, availableRooms, reservedRooms, reservedNotChosen } =
-      hotelService.getRoomCountsToday(hotelRooms, hotelBookings);
+      hotelService.getRoomCountsToday(hotelRooms, hotelBookings, todayStr);
 
-    // Today's Check-ins: Actual check-in events scheduled/performed for today's date
-    const todayCheckIns = hotelBookings.filter(
-      (b) => b.checkInDate === todayStr && b.status !== 'cancelled'
-    ).length;
-
-    // Today's Check-outs: Actual check-out events scheduled/performed for today's date
-    const todayCheckOuts = hotelBookings.filter(
-      (b) => b.checkOutDate === todayStr && b.status !== 'cancelled'
-    ).length;
+    // Today's check-ins / check-outs, counted the same way as the Check-In and Check-Out tabs.
+    const moves = hotelService.getTodayMovements(hotelBookings, todayStr);
+    const todayCheckIns = moves.checkIns;
+    const todayCheckOuts = moves.checkOuts;
 
     // Today's Bookings: Bookings created or arriving today
     const todayBookings = hotelBookings.filter(
@@ -110,6 +92,7 @@ export const ManagerDashboardScreen: React.FC = () => {
       reservedNotChosen,
       todayCheckIns,
       todayCheckOuts,
+      moves,
       todayBookings,
       todayCollections,
       pendingPayments,
@@ -294,8 +277,8 @@ export const ManagerDashboardScreen: React.FC = () => {
                   value={kpis.todayCheckIns.toString()}
                   icon="log-in"
                   accentColor="#059669"
-                  subtitle="Scheduled Arrivals"
-                  onPress={() => navigate('checkin-rooms')}
+                  subtitle={`${kpis.moves.arrived} checked in · ${kpis.moves.toCome} to come`}
+                  onPress={() => navigate('checkin-rooms', { initialTab: 'arrivals' })}
                 />
               </View>
 
@@ -306,8 +289,8 @@ export const ManagerDashboardScreen: React.FC = () => {
                   value={kpis.todayCheckOuts.toString()}
                   icon="log-out"
                   accentColor="#D97706"
-                  subtitle="Scheduled Departures"
-                  onPress={() => navigate('checkin-rooms')}
+                  subtitle={`${kpis.moves.left} checked out · ${kpis.moves.due} due`}
+                  onPress={() => navigate('checkin-rooms', { initialTab: 'checkouts' })}
                 />
               </View>
 

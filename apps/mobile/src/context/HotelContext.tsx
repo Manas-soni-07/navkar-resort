@@ -13,6 +13,7 @@ import React, {
   useMemo,
   ReactNode,
 } from 'react';
+import { AppState } from 'react-native';
 import {
   HotelSummary,
   Room,
@@ -73,6 +74,13 @@ export interface HotelContextType {
 
   // Reactive collections for active property
   rooms: Room[];
+  /** Today's date (India, YYYY-MM-DD); changes by itself at midnight. */
+  todayStr: string;
+  /** Every hotel's data for admins (same as rooms / bookings / ... for managers). */
+  allRooms: Room[];
+  allBookings: Booking[];
+  allFolios: BillingFolio[];
+  allExpenses: ExpenseRecord[];
   availableRooms: Room[];
   bookings: Booking[];
   todayArrivals: Booking[];
@@ -148,11 +156,29 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
 
   // Database-backed Entity Collections
   const [hotels, setHotels] = useState<HotelSummary[]>([]);
-  const [rooms, setRooms] = useState<Room[]>([]);
-  const [bookings, setBookings] = useState<Booking[]>([]);
+  // Admins load every hotel at once (for the consolidated dashboard and "All Hotels" views).
+  // rooms / bookings / folios / expenses below are that data for the hotel in use, as before.
+  const [allRooms, setRooms] = useState<Room[]>([]);
+  const [allBookings, setBookings] = useState<Booking[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
-  const [folios, setFolios] = useState<BillingFolio[]>([]);
-  const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
+  const [allFolios, setFolios] = useState<BillingFolio[]>([]);
+  const [allExpenses, setExpenses] = useState<ExpenseRecord[]>([]);
+  const rooms = useMemo(
+    () => (selectedHotelId === 'all' ? allRooms : allRooms.filter((r) => r.hotelId === selectedHotelId)),
+    [allRooms, selectedHotelId]
+  );
+  const bookings = useMemo(
+    () => (selectedHotelId === 'all' ? allBookings : allBookings.filter((b) => b.hotelId === selectedHotelId)),
+    [allBookings, selectedHotelId]
+  );
+  const folios = useMemo(
+    () => (selectedHotelId === 'all' ? allFolios : allFolios.filter((f) => f.hotelId === selectedHotelId)),
+    [allFolios, selectedHotelId]
+  );
+  const expenses = useMemo(
+    () => (selectedHotelId === 'all' ? allExpenses : allExpenses.filter((e) => e.hotelId === selectedHotelId)),
+    [allExpenses, selectedHotelId]
+  );
   const [banquets, setBanquets] = useState<BanquetEvent[]>([]);
   const [diningOrders, setDiningOrders] = useState<DiningOrder[]>([]);
   const [housekeepingTickets, setHousekeepingTickets] = useState<HousekeepingTicket[]>([]);
@@ -206,17 +232,19 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
   // Main loader: pulls actual records from TiDB Cloud via backend API
   const loadDatabaseData = useCallback(async (hotelIdToFetch?: string) => {
     const targetHotelId = hotelIdToFetch || selectedHotelId;
+    // Admins: every hotel (filtered per hotel above). Managers: their own hotel.
+    const scope = apiClient.getCurrentUser()?.role === 'ADMIN' ? 'all' : targetHotelId;
     setIsLoading(true);
     setError(null);
 
     try {
       const results = await Promise.allSettled([
         hotelService.fetchHotels(),
-        hotelService.fetchRooms(targetHotelId),
-        hotelService.fetchBookings(targetHotelId),
+        hotelService.fetchRooms(scope),
+        hotelService.fetchBookings(scope),
         hotelService.fetchStaff(targetHotelId),
-        hotelService.fetchFolios(targetHotelId),
-        hotelService.fetchExpenses(targetHotelId),
+        hotelService.fetchFolios(scope),
+        hotelService.fetchExpenses(scope),
       ]);
 
       if (results[0].status === 'fulfilled') setHotels(results[0].value);
@@ -307,7 +335,35 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
   }, [hotels, selectedHotelId]);
 
   // Filtered operational subsets
-  const todayStr = useMemo(() => hotelService.getTodayDateString(), []);
+  // Today's date (India). It moves on by itself if the app stays open past midnight.
+  const [todayStr, setTodayStr] = useState(() => hotelService.getTodayDateString());
+
+  // Keep the data fresh: reload when the app comes back to the screen and every minute while it is
+  // open, so bookings made on another phone show up and the dashboard counts stay right.
+  useEffect(() => {
+    if (!currentUser) return;
+    let busy = false;
+    const tick = async () => {
+      setTodayStr(hotelService.getTodayDateString());
+      if (busy) return;
+      busy = true;
+      try {
+        await loadDatabaseData();
+      } finally {
+        busy = false;
+      }
+    };
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') tick();
+    }, 60000);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') tick();
+    });
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, [currentUser, loadDatabaseData]);
 
   // Free right now: not occupied / cleaning / under repair, and not held today by an
   // advance or event booking.
@@ -672,6 +728,11 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
     dailySummary,
     operationalModules,
     rooms,
+    todayStr,
+    allRooms,
+    allBookings,
+    allFolios,
+    allExpenses,
     availableRooms,
     bookings,
     todayArrivals,

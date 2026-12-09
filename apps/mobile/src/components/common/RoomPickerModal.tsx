@@ -151,7 +151,7 @@ export const RoomPickerModal: React.FC<Props> = ({
                           {r.roomNumber}
                         </Text>
                         <Text style={[styles.chipSub, isSel && styles.chipSubSelected]} numberOfLines={1}>
-                          {isFree ? `₹${r.ratePerNight}` : reason(r)}
+                          {isFree ? 'Free' : reason(r)}
                         </Text>
                       </TouchableOpacity>
                     );

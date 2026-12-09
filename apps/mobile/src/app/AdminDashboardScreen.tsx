@@ -43,10 +43,12 @@ export const AdminDashboardScreen: React.FC = () => {
     selectedHotelId,
     selectedHotel,
     switchHotel,
-    rooms,
-    bookings,
-    expenses,
-    folios,
+    // Every hotel's data, so "All Hotels" really shows both hotels.
+    allRooms: rooms,
+    allBookings: bookings,
+    allExpenses: expenses,
+    allFolios: folios,
+    todayStr,
   } = useHotel();
 
   // Hotel selector: 'all', 'h-villa', 'h-navkar'
@@ -54,20 +56,6 @@ export const AdminDashboardScreen: React.FC = () => {
   const [showPicker, setShowPicker] = useState<boolean>(false);
   const [activeBottomTab, setActiveBottomTab] = useState<'checkins' | 'checkouts' | 'recent'>('checkins');
 
-  // Indian standard date
-  const todayStr = useMemo(() => {
-    try {
-      const formatter = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Kolkata',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      });
-      return formatter.format(new Date());
-    } catch {
-      return new Date().toISOString().split('T')[0];
-    }
-  }, []);
 
   // Compute metrics based on selected hotel filter
   const isAll = filterHotelId === 'all';
@@ -93,17 +81,12 @@ export const AdminDashboardScreen: React.FC = () => {
     // Exactly 70 for Navkar Palace, 15 for The Villa, 85 for Consolidated
     // Available = free now and not held today by an advance / event booking.
     const { totalRooms, occupiedRooms, cleaningRooms, maintenanceRooms, availableRooms, reservedRooms, reservedNotChosen } =
-      hotelService.getRoomCountsToday(targetRooms, targetBookings);
+      hotelService.getRoomCountsToday(targetRooms, targetBookings, todayStr);
 
-    // Today's Check-ins: Actual check-in events scheduled/performed for today's date
-    const todayCheckIns = targetBookings.filter(
-      (b) => b.checkInDate === todayStr && b.status !== 'cancelled'
-    ).length;
-
-    // Today's Check-outs: Actual check-out events scheduled/performed for today's date
-    const todayCheckOuts = targetBookings.filter(
-      (b) => b.checkOutDate === todayStr && b.status !== 'cancelled'
-    ).length;
+    // Today's check-ins / check-outs, counted the same way as the Check-In and Check-Out tabs.
+    const moves = hotelService.getTodayMovements(targetBookings, todayStr);
+    const todayCheckIns = moves.checkIns;
+    const todayCheckOuts = moves.checkOuts;
 
     // Today's Bookings: Bookings created or scheduled for today's date
     const todayBookings = targetBookings.filter(
@@ -130,6 +113,7 @@ export const AdminDashboardScreen: React.FC = () => {
       reservedNotChosen,
       todayCheckIns,
       todayCheckOuts,
+      moves,
       todayBookings,
       totalCollections,
       pendingPayments,
@@ -182,7 +166,7 @@ export const AdminDashboardScreen: React.FC = () => {
     {
       id: 'mod-rooms',
       title: '2. Room Management',
-      subtitle: 'Room numbers, status & assignments (85 Rooms)',
+      subtitle: `Room numbers & who is in them (${targetRooms.length} Rooms${isAll ? ', all hotels' : ''})`,
       icon: 'grid',
       screen: 'rooms',
       color: '#0284C7',
@@ -264,7 +248,7 @@ export const AdminDashboardScreen: React.FC = () => {
   // Labels come from the saved hotel settings (Hotel Management), never typed-in values.
   const hotelLabel = (h: { name: string; city?: string; location?: string; totalRooms: number }) =>
     `${h.name} (${(h.city || h.location || '').trim() || 'India'} • ${h.totalRooms} Rooms)`;
-  const allRoomsCount = hotels.reduce((sum, h) => sum + (h.totalRooms || 0), 0);
+  const allRoomsCount = rooms.length;
   const currentHotel = hotels.find((h) => h.id === filterHotelId);
   const currentHotelLabel =
     filterHotelId === 'all' || !currentHotel ? 'All Hotels (Consolidated View)' : hotelLabel(currentHotel);
@@ -330,7 +314,7 @@ export const AdminDashboardScreen: React.FC = () => {
             <Text style={styles.bannerScope}>{currentHotelLabel}</Text>
           </View>
           <Badge
-            label={`${currentHotel ? currentHotel.totalRooms : allRoomsCount} ROOMS`}
+            label={`${targetRooms.length} ROOMS`}
             variant="primary"
             size="sm"
           />
@@ -396,8 +380,8 @@ export const AdminDashboardScreen: React.FC = () => {
                   value={metrics.totalRooms.toString()}
                   icon="grid"
                   accentColor="#0284C7"
-                  subtitle={`${currentHotel ? currentHotel.totalRooms : allRoomsCount} Active Rooms`}
-                  onPress={() => navigate('rooms')}
+                  subtitle={`${targetRooms.length} Active Rooms`}
+                  onPress={() => navigate('rooms', { hotelId: filterHotelId })}
                 />
               </View>
 
@@ -409,7 +393,7 @@ export const AdminDashboardScreen: React.FC = () => {
                   icon="check-circle"
                   accentColor={colors.success}
                   subtitle="Vacant & not reserved"
-                  onPress={() => navigate('rooms')}
+                  onPress={() => navigate('rooms', { hotelId: filterHotelId })}
                 />
               </View>
 
@@ -421,7 +405,7 @@ export const AdminDashboardScreen: React.FC = () => {
                   icon="user-check"
                   accentColor="#4F46E5"
                   subtitle="In-House Stays"
-                  onPress={() => navigate('rooms')}
+                  onPress={() => navigate('rooms', { hotelId: filterHotelId })}
                 />
               </View>
 
@@ -432,8 +416,8 @@ export const AdminDashboardScreen: React.FC = () => {
                   value={metrics.todayCheckIns.toString()}
                   icon="log-in"
                   accentColor="#059669"
-                  subtitle="Scheduled Arrivals"
-                  onPress={() => navigate('checkin-rooms')}
+                  subtitle={`${metrics.moves.arrived} checked in · ${metrics.moves.toCome} to come`}
+                  onPress={() => navigate('checkin-rooms', { hotelId: filterHotelId, initialTab: 'arrivals' })}
                 />
               </View>
 
@@ -444,8 +428,8 @@ export const AdminDashboardScreen: React.FC = () => {
                   value={metrics.todayCheckOuts.toString()}
                   icon="log-out"
                   accentColor="#D97706"
-                  subtitle="Departures Due"
-                  onPress={() => navigate('checkin-rooms')}
+                  subtitle={`${metrics.moves.left} checked out · ${metrics.moves.due} due`}
+                  onPress={() => navigate('checkin-rooms', { hotelId: filterHotelId, initialTab: 'checkouts' })}
                 />
               </View>
 
@@ -493,8 +477,8 @@ export const AdminDashboardScreen: React.FC = () => {
               hotelName={currentHotel ? currentHotel.name : 'All Managed Hotels'}
               bookings={targetBookings}
               rooms={targetRooms}
-              onSelectBooking={(b) => navigate('checkin-rooms')}
-              onSelectRoom={(r) => navigate('rooms')}
+              onSelectBooking={(b) => navigate('checkin-rooms', { hotelId: filterHotelId })}
+              onSelectRoom={(r) => navigate('rooms', { hotelId: filterHotelId })}
             />
           </View>
         </View>
@@ -513,7 +497,7 @@ export const AdminDashboardScreen: React.FC = () => {
               key={mod.id}
               style={styles.moduleCard}
               activeOpacity={0.7}
-              onPress={() => navigate(mod.screen)}
+              onPress={() => navigate(mod.screen, { hotelId: filterHotelId })}
             >
               <View style={[styles.moduleIconBox, { backgroundColor: `${mod.color}15` }]}>
                 <Icon name={mod.icon} size={22} color={mod.color} />

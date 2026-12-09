@@ -217,9 +217,34 @@ export class HotelService {
   }
 
   /** Room counts for today: occupied by guests, booked by advance / event bookings, available. */
-  public getRoomCountsToday(rooms: Room[], bookings: Booking[]) {
-    const res = this.getReservations(rooms, bookings);
-    const states = this.getRoomStates(rooms, bookings);
+  /**
+   * Today's arrivals and departures, counted the same way on every screen.
+   * Check-ins: stays starting today (arrived = checked in or already left; the rest are still to come).
+   * Check-outs: stays ending today (left = checked out; due = still checked in). Checking a guest out
+   * moves the check-out date to the day they really left, so early check-outs count on that day.
+   */
+  public getTodayMovements(bookings: Booking[], date?: string) {
+    const day = date || this.getTodayDateString();
+    const live = bookings.filter((b) => b.status !== 'cancelled');
+    const arrivals = live.filter((b) => b.checkInDate === day);
+    const arrived = arrivals.filter((b) => b.status === 'checked_in' || b.status === 'checked_out').length;
+    const departures = live.filter(
+      (b) => b.checkOutDate === day && (b.status === 'checked_in' || b.status === 'checked_out')
+    );
+    const left = departures.filter((b) => b.status === 'checked_out').length;
+    return {
+      checkIns: arrivals.length,
+      arrived,
+      toCome: arrivals.length - arrived,
+      checkOuts: departures.length,
+      left,
+      due: departures.length - left,
+    };
+  }
+
+  public getRoomCountsToday(rooms: Room[], bookings: Booking[], date?: string) {
+    const res = this.getReservations(rooms, bookings, date);
+    const states = this.getRoomStates(rooms, bookings, date);
     const totalRooms = rooms.length;
     let occupiedRooms = 0;
     let bookedRooms = 0;
