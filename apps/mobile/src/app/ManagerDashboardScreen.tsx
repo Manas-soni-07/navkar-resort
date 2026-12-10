@@ -25,11 +25,13 @@ import { Badge } from '../components/common/Badge';
 import { Icon, IconName } from '../components/common/Icon';
 import { KPICard } from '../components/dashboard/KPICard';
 import { DashboardCalendar } from '../components/dashboard/DashboardCalendar';
+import { useOpenBooking } from '../hooks/useOpenBooking';
 import { formatCurrency, bookingRoomsLabel } from '../utils/formatters';
 import { hotelService } from '../services/hotelService';
 
 export const ManagerDashboardScreen: React.FC = () => {
   const { navigate } = useNavigation();
+  const openBooking = useOpenBooking();
   const { width } = useWindowDimensions();
   const isDesktop = width >= 1024;
 
@@ -337,8 +339,7 @@ export const ManagerDashboardScreen: React.FC = () => {
               hotelName={assignedHotelName}
               bookings={hotelBookings}
               rooms={hotelRooms}
-              onSelectBooking={(b) => navigate('checkin-rooms')}
-              onSelectRoom={(r) => navigate('rooms')}
+              onSelectBooking={openBooking}
             />
           </View>
         </View>

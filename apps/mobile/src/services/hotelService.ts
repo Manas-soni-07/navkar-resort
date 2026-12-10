@@ -251,6 +251,22 @@ export class HotelService {
    *                + guests who checked out today. Earlier check-outs are listed below, not counted.
    * Checking a guest out sets the check-out date to the day they really left.
    */
+  /**
+   * Where one booking stands at the front desk on `today`: arrivals / inHouse (Check-In tab),
+   * dueOut / leftToday / earlierOut (Check-Out tab), 'advance' = not due yet, or its dates passed
+   * without check-in (Advance Booking only), 'closed' = cancelled.
+   */
+  public deskPlace(
+    b: Booking,
+    today: string
+  ): 'arrivals' | 'inHouse' | 'dueOut' | 'leftToday' | 'earlierOut' | 'advance' | 'closed' {
+    if (b.status === 'checked_in') return b.checkOutDate > today ? 'inHouse' : 'dueOut';
+    if (b.status === 'confirmed' || b.status === 'pending')
+      return b.checkInDate <= today && today < b.checkOutDate ? 'arrivals' : 'advance';
+    if (b.status === 'checked_out') return b.checkOutDate === today ? 'leftToday' : 'earlierOut';
+    return 'closed';
+  }
+
   public getFrontDesk(bookings: Booking[], date?: string) {
     const today = date || this.getTodayDateString();
     const arrivals: Booking[] = [];
@@ -258,11 +274,10 @@ export class HotelService {
     const dueOut: Booking[] = [];
     const leftToday: Booking[] = [];
     const earlierOut: Booking[] = [];
+    const lists = { arrivals, inHouse, dueOut, leftToday, earlierOut };
     for (const b of bookings) {
-      if (b.status === 'checked_in') (b.checkOutDate > today ? inHouse : dueOut).push(b);
-      else if (b.status === 'confirmed' || b.status === 'pending') {
-        if (b.checkInDate <= today && today < b.checkOutDate) arrivals.push(b);
-      } else if (b.status === 'checked_out') (b.checkOutDate === today ? leftToday : earlierOut).push(b);
+      const place = this.deskPlace(b, today);
+      if (place !== 'advance' && place !== 'closed') lists[place].push(b);
     }
     return {
       arrivals,

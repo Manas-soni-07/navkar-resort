@@ -28,6 +28,7 @@ import { Badge } from '../components/common/Badge';
 import { Icon, IconName } from '../components/common/Icon';
 import { KPICard } from '../components/dashboard/KPICard';
 import { DashboardCalendar } from '../components/dashboard/DashboardCalendar';
+import { useOpenBooking } from '../hooks/useOpenBooking';
 import { formatCurrency, bookingRoomsLabel } from '../utils/formatters';
 import { hotelService } from '../services/hotelService';
 import { apiClient } from '../services/apiClient';
@@ -35,6 +36,7 @@ import { ExportGuestsModal } from '../components/documents/ExportGuestsModal';
 
 export const AdminDashboardScreen: React.FC = () => {
   const { navigate } = useNavigation();
+  const openBooking = useOpenBooking();
   const { width } = useWindowDimensions();
   const isDesktop = width >= 1024;
 
@@ -483,8 +485,7 @@ export const AdminDashboardScreen: React.FC = () => {
               hotelName={currentHotel ? currentHotel.name : 'All Managed Hotels'}
               bookings={targetBookings}
               rooms={targetRooms}
-              onSelectBooking={(b) => navigate('checkin-rooms', { hotelId: filterHotelId })}
-              onSelectRoom={(r) => navigate('rooms', { hotelId: filterHotelId })}
+              onSelectBooking={openBooking}
             />
           </View>
         </View>

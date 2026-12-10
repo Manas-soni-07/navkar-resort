@@ -21,7 +21,6 @@ interface DashboardCalendarProps {
   bookings: Booking[];
   rooms: Room[];
   onSelectBooking?: (booking: Booking) => void;
-  onSelectRoom?: (room: Room) => void;
 }
 
 export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
@@ -30,7 +29,6 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
   bookings,
   rooms,
   onSelectBooking,
-  onSelectRoom,
 }) => {
   const { width } = useWindowDimensions();
   const isDesktop = width >= 1024;
@@ -60,16 +58,6 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
 
   // Who holds each room today (bookings and dates only)
   const roomStatesToday = useMemo(() => hotelService.getRoomStates(rooms, bookings, todayStr), [rooms, bookings, todayStr]);
-
-  // Map of rooms for quick lookup
-  const roomMap = useMemo(() => {
-    const map = new Map<string, Room>();
-    rooms.forEach((r) => {
-      map.set(r.id, r);
-      map.set(r.roomNumber, r);
-    });
-    return map;
-  }, [rooms]);
 
   // Navigate months
   const handlePrevMonth = () => {
@@ -251,17 +239,6 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
         return { text: 'PARTIAL', bg: '#FFFBEB', color: '#B45309' };
       default:
         return { text: 'PENDING', bg: '#FEF2F2', color: '#B91C1C' };
-    }
-  };
-
-  const handleRoomClick = (roomNumber?: string, roomId?: string) => {
-    const room = (roomId && roomMap.get(roomId)) || (roomNumber && roomMap.get(roomNumber));
-    if (room) {
-      if (onSelectRoom) {
-        onSelectRoom(room);
-      } else {
-        setActiveModalRoom(room);
-      }
     }
   };
 
@@ -482,19 +459,13 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
 
                     {/* Middle Row: Room Number & Guests & Status */}
                     <View style={styles.bookingCardMiddle}>
-                      {/* Clickable Room Chip */}
-                      <TouchableOpacity
-                        style={styles.roomChip}
-                        onPress={() =>
-                          bookingRoomCount(b) > 1 ? handleBookingClick(b) : handleRoomClick(b.roomNumber, b.roomId)
-                        }
-                        activeOpacity={0.8}
-                      >
+                      {/* Room(s): part of the card, so tapping here also opens the booking */}
+                      <View style={styles.roomChip}>
                         <Icon name="bed" size={14} color={colors.primaryNavy} />
                         <Text style={styles.roomChipText}>
                           {bookingRoomsLabel(b, 6)}
                         </Text>
-                      </TouchableOpacity>
+                      </View>
 
                       <View style={styles.guestsPill}>
                         <Icon name="users" size={13} color={colors.textSecondary} />

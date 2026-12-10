@@ -46,7 +46,7 @@ const readAmount = (text: string): number | null => {
 const isDateText = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`));
 
 export const AdvanceBookingScreen: React.FC = () => {
-  const { goBack } = useNavigation();
+  const { goBack, params } = useNavigation();
   const {
     bookings,
     rooms,
@@ -66,8 +66,17 @@ export const AdvanceBookingScreen: React.FC = () => {
   };
 
   // Mode: 'normal' vs 'event'
-  const [activeTab, setActiveTab] = useState<'normal' | 'event'>('normal');
-  const [searchQuery, setSearchQuery] = useState('');
+  // Opened for one booking (tapped on the dashboard calendar): its tab opens with that booking alone
+  // shown and its name in the search box. Clearing the search or switching tabs shows every booking.
+  const focusId = typeof params?.bookingId === 'string' ? params.bookingId : null;
+  const focusLabel = typeof params?.focusLabel === 'string' && params.focusLabel ? params.focusLabel : null;
+  const [activeTab, setActiveTab] = useState<'normal' | 'event'>(params?.initialTab === 'event' ? 'event' : 'normal');
+  const [searchQuery, setSearchQuery] = useState(focusId && focusLabel ? focusLabel : '');
+  const focusOn = focusId && focusLabel && searchQuery === focusLabel ? focusId : null;
+  const switchTab = (tab: 'normal' | 'event') => {
+    setActiveTab(tab);
+    if (focusOn) setSearchQuery('');
+  };
   const [showAddModal, setShowAddModal] = useState(false);
 
   // Form states
@@ -105,6 +114,7 @@ export const AdvanceBookingScreen: React.FC = () => {
         const isEvent = b.bookingType === 'event' || Boolean(b.eventName);
         if (activeTab === 'normal' && isEvent) return false;
         if (activeTab === 'event' && !isEvent) return false;
+        if (focusOn) return b.id === focusOn;
         return (
           !q ||
           (b.guestName || '').toLowerCase().includes(q) ||
@@ -114,7 +124,7 @@ export const AdvanceBookingScreen: React.FC = () => {
         );
       })
       .sort((a, b) => a.checkInDate.localeCompare(b.checkInDate) || (a.createdAt || '').localeCompare(b.createdAt || ''));
-  }, [bookings, activeTab, searchQuery]);
+  }, [bookings, activeTab, searchQuery, focusOn]);
 
   // The amounts typed and the payment status that follows from them.
   const formMoney = useMemo(() => {
@@ -299,7 +309,7 @@ export const AdvanceBookingScreen: React.FC = () => {
       <View style={styles.tabContainer}>
         <TouchableOpacity
           style={[styles.tabBtn, activeTab === 'normal' && styles.tabBtnActive]}
-          onPress={() => setActiveTab('normal')}
+          onPress={() => switchTab('normal')}
         >
           <Icon name="calendar" size={16} color={activeTab === 'normal' ? colors.primaryNavy : colors.textSecondary} />
           <Text style={[styles.tabText, activeTab === 'normal' && styles.tabTextActive]}>
@@ -309,7 +319,7 @@ export const AdvanceBookingScreen: React.FC = () => {
 
         <TouchableOpacity
           style={[styles.tabBtn, activeTab === 'event' && styles.tabBtnActive]}
-          onPress={() => setActiveTab('event')}
+          onPress={() => switchTab('event')}
         >
           <Icon name="users" size={16} color={activeTab === 'event' ? '#7C3AED' : colors.textSecondary} />
           <Text style={[styles.tabText, activeTab === 'event' && styles.tabTextActiveEvent]}>
@@ -328,6 +338,8 @@ export const AdvanceBookingScreen: React.FC = () => {
           }
           value={searchQuery}
           onChangeText={setSearchQuery}
+          rightIcon={searchQuery ? 'x' : undefined}
+          onRightIconPress={searchQuery ? () => setSearchQuery('') : undefined}
           leftIcon="calendar"
           containerStyle={styles.searchBar}
         />

@@ -111,7 +111,11 @@ export const CheckInRoomsScreen: React.FC = () => {
   const [roomsSaving, setRoomsSaving] = useState(false);
   const [checkInBusyId, setCheckInBusyId] = useState<string | null>(null);
   const hotelNameOf = (id: string) => hotels.find((h) => h.id === id)?.name || '';
-  const [searchQuery, setSearchQuery] = useState('');
+  // Opened for one booking (tapped on the dashboard calendar): that booking alone is shown, with its
+  // name in the search box. Clearing or changing the search shows every guest again.
+  const focusId = typeof params?.bookingId === 'string' ? params.bookingId : null;
+  const focusLabel = typeof params?.focusLabel === 'string' && params.focusLabel ? params.focusLabel : null;
+  const [searchQuery, setSearchQuery] = useState(focusId && focusLabel ? focusLabel : '');
   const [roomStatusFilter, setRoomStatusFilter] = useState<string>('ALL');
 
   // Today comes from the app (India date, moves on at midnight); tomorrow is the default check-out.
@@ -274,13 +278,18 @@ export const CheckInRoomsScreen: React.FC = () => {
   const desk = useMemo(() => hotelService.getFrontDesk(scopeBookings, todayStr), [scopeBookings, todayStr]);
   const deskLists = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const match = (b: Booking) =>
-      !q ||
-      (b.guestName || '').toLowerCase().includes(q) ||
-      (b.eventName || '').toLowerCase().includes(q) ||
-      (b.bookingReference || '').toLowerCase().includes(q) ||
-      (b.guestPhone || '').includes(q) ||
-      (b.roomNumbers || (b.roomNumber ? [b.roomNumber] : [])).some((n) => String(n).includes(q));
+    const focusOn = focusId && focusLabel && searchQuery === focusLabel ? focusId : null;
+    const match = (b: Booking) => {
+      if (focusOn) return b.id === focusOn;
+      return (
+        !q ||
+        (b.guestName || '').toLowerCase().includes(q) ||
+        (b.eventName || '').toLowerCase().includes(q) ||
+        (b.bookingReference || '').toLowerCase().includes(q) ||
+        (b.guestPhone || '').includes(q) ||
+        (b.roomNumbers || (b.roomNumber ? [b.roomNumber] : [])).some((n) => String(n).includes(q))
+      );
+    };
     const firstRoom = (b: Booking) => b.roomNumber || (b.roomNumbers && b.roomNumbers[0]) || '9999';
     const byRoom = (a: Booking, b: Booking) => firstRoom(a).localeCompare(firstRoom(b), undefined, { numeric: true });
     const latestFirst = (a: Booking, b: Booking) =>
@@ -292,7 +301,7 @@ export const CheckInRoomsScreen: React.FC = () => {
       leftToday: desk.leftToday.filter(match).sort(byRoom),
       earlierOut: desk.earlierOut.filter(match).sort(latestFirst),
     };
-  }, [desk, searchQuery]);
+  }, [desk, searchQuery, focusId, focusLabel]);
   // Older check-outs: the latest few (search finds any of them).
   const EARLIER_LIMIT = 30;
   const earlierShown = searchQuery.trim() ? deskLists.earlierOut : deskLists.earlierOut.slice(0, EARLIER_LIMIT);
@@ -1103,6 +1112,8 @@ export const CheckInRoomsScreen: React.FC = () => {
             placeholder="Search guest name, room or booking ref..."
             value={searchQuery}
             onChangeText={setSearchQuery}
+            rightIcon={searchQuery ? 'x' : undefined}
+            onRightIconPress={searchQuery ? () => setSearchQuery('') : undefined}
             leftIcon="key"
             containerStyle={styles.searchBar}
           />
