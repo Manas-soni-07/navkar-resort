@@ -449,9 +449,35 @@ export class ApiClient {
     });
   }
 
-  public async checkOutGuest(bookingId: string): Promise<{ success: boolean }> {
+  /** Check out and settle the bill: extra charges, discount and how the rest was paid. */
+  public async checkOutGuest(
+    bookingId: string,
+    settlement: { extras?: { description: string; amount: number }[]; discount?: number; paymentMethod?: string } = {}
+  ): Promise<{ success: boolean; total: number; advance: number; collected: number; refund: number; folioId?: string }> {
     return this.request(`/bookings/${bookingId}/checkout`, {
       method: 'PATCH',
+      body: JSON.stringify(settlement),
+    });
+  }
+
+  /** Edit a booking: guest details, dates and amounts (as entered, GST included). */
+  public async updateBooking(
+    bookingId: string,
+    changes: {
+      guestName?: string;
+      guestPhone?: string;
+      numberOfGuests?: number;
+      checkInDate?: string;
+      checkOutDate?: string;
+      totalAmount?: number;
+      depositPaid?: number;
+      notes?: string;
+      eventName?: string;
+    }
+  ): Promise<{ success: boolean }> {
+    return this.request(`/bookings/${encodeURIComponent(bookingId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(changes),
     });
   }
 

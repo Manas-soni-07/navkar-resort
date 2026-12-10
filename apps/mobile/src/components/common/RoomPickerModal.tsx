@@ -4,7 +4,7 @@
  * so staff can see at a glance which rooms are busy and which are vacant.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, Modal, StyleSheet, TouchableOpacity, ScrollView, useWindowDimensions } from 'react-native';
+import { View, Text, Modal, StyleSheet, TouchableOpacity, ScrollView, useWindowDimensions, Alert } from 'react-native';
 import { colors } from '../../theme/colors';
 import { typography } from '../../theme/typography';
 import { spacing, borderRadius, shadows } from '../../theme/spacing';
@@ -12,6 +12,7 @@ import { Icon } from './Icon';
 import { Button } from './Button';
 import { useHotel } from '../../hooks/useHotel';
 import { floorLabel } from '../../utils/formatters';
+import { hotelService } from '../../services/hotelService';
 import type { Room } from '../../types/hotel';
 
 interface Props {
@@ -52,25 +53,28 @@ export const RoomPickerModal: React.FC<Props> = ({
   onSave,
   onClose,
 }) => {
-  const { rooms, isRoomAvailable } = useHotel();
+  const { rooms, bookings, isRoomAvailable, todayStr } = useHotel();
   const { height } = useWindowDimensions();
   const [selected, setSelected] = useState<string[]>([]);
 
-  useEffect(() => {
-    if (visible) setSelected(initialSelected || []);
-  }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const hotelRooms = useMemo(() => rooms.filter((r) => r.hotelId === hotelId).sort(byNumber), [rooms, hotelId]);
 
-  // Which rooms can be chosen for these dates (the booking's own rooms always can).
-  const freeIds = useMemo(() => {
-    const own = new Set(initialSelected || []);
-    return new Set(
-      hotelRooms
-        .filter((r) => own.has(r.id) || isRoomAvailable(r.id, checkInDate, checkOutDate, excludeBookingId))
-        .map((r) => r.id)
-    );
-  }, [hotelRooms, initialSelected, isRoomAvailable, checkInDate, checkOutDate, excludeBookingId]);
+  // Which rooms can be chosen for these dates: rooms nobody else holds. The booking's own rooms are
+  // checked too (excludeBookingId only ignores the booking itself): one of them may still have a
+  // guest who has not been checked out, and the server would refuse it.
+  const freeIds = useMemo(
+    () =>
+      new Set(
+        hotelRooms.filter((r) => isRoomAvailable(r.id, checkInDate, checkOutDate, excludeBookingId)).map((r) => r.id)
+      ),
+    [hotelRooms, isRoomAvailable, checkInDate, checkOutDate, excludeBookingId]
+  );
+
+  // Start from the booking's rooms that are still free. A room someone else holds now is left out
+  // (it shows as Occupied / Booked), so a free one can be chosen in its place (or use Auto-pick).
+  useEffect(() => {
+    if (visible) setSelected((initialSelected || []).filter((id) => freeIds.has(id)));
+  }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const floors = useMemo(() => {
     const groups: { floor: number; rooms: Room[] }[] = [];
@@ -83,8 +87,26 @@ export const RoomPickerModal: React.FC<Props> = ({
     return groups;
   }, [hotelRooms]);
 
+  // A selected room can always be removed; only a free room can be added.
   const toggle = (id: string) =>
-    setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+    setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : freeIds.has(id) ? [...cur, id] : cur));
+
+  // Fewer rooms than the booking has: ask first, so a room is never dropped by accident.
+  const save = () => {
+    if (needed && selected.length < needed) {
+      Alert.alert(
+        'Fewer Rooms',
+        `This booking has ${needed} rooms and ${selected.length} ${selected.length === 1 ? 'is' : 'are'} chosen. ` +
+          `Save it with ${selected.length} ${selected.length === 1 ? 'room' : 'rooms'}, or go back and choose ${needed - selected.length} more (Auto-pick fills them).`,
+        [
+          { text: 'Choose More', style: 'cancel' },
+          { text: `Save ${selected.length}`, onPress: () => onSave(selected) },
+        ]
+      );
+      return;
+    }
+    onSave(selected);
+  };
 
   /** Fill up to `needed` with free rooms, in board order. */
   const autoPick = () => {
@@ -95,8 +117,20 @@ export const RoomPickerModal: React.FC<Props> = ({
   };
 
   const freeCount = freeIds.size;
-  const reason = (r: Room) =>
-    r.status === 'occupied' ? 'Occupied' : 'Booked';
+  // Why a room can't be chosen: a checked-in guest has it (Occupied) or a booking holds it (Booked).
+  const reasonById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const b of bookings) {
+      if (b.id === excludeBookingId) continue;
+      const range = hotelService.heldRange(b, todayStr);
+      if (!range || !(checkInDate < range[1] && checkOutDate > range[0])) continue;
+      for (const id of hotelService.roomsOf(b)) {
+        if (m.get(id) !== 'Occupied') m.set(id, b.status === 'checked_in' ? 'Occupied' : 'Booked');
+      }
+    }
+    return m;
+  }, [bookings, todayStr, checkInDate, checkOutDate, excludeBookingId]);
+  const reason = (r: Room) => reasonById.get(r.id) || 'Booked';
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -143,7 +177,7 @@ export const RoomPickerModal: React.FC<Props> = ({
                     return (
                       <TouchableOpacity
                         key={r.id}
-                        disabled={!isFree}
+                        disabled={!isFree && !isSel}
                         onPress={() => toggle(r.id)}
                         style={[styles.chip, !isFree && styles.chipBusy, isSel && styles.chipSelected]}
                       >
@@ -163,7 +197,7 @@ export const RoomPickerModal: React.FC<Props> = ({
 
           <Button
             title={saveLabel || `Save ${selected.length} ${selected.length === 1 ? 'Room' : 'Rooms'}`}
-            onPress={() => onSave(selected)}
+            onPress={save}
             loading={saving}
             disabled={saving || selected.length === 0}
             style={{ marginTop: spacing.sm }}

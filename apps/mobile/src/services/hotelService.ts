@@ -116,6 +116,32 @@ export class HotelService {
     return apiClient.getShiftHandovers(hotelId);
   }
 
+  /** 'YYYY-MM-DD' plus n days. */
+  public addDays(date: string, n: number): string {
+    return new Date(Date.parse(`${date}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+  }
+
+  /**
+   * The days [from, to) a booking keeps its rooms. The SAME rule as the server
+   * (api/src/server/mobile/roomAllocationRoutes.ts), so the app never offers a room the server refuses:
+   *  - advance / event booking (confirmed, pending): its dates;
+   *  - checked-in guest: until they are checked out, so the stay always covers today. A guest whose
+   *    check-out date has come is still in the room until someone presses Check-Out.
+   * Checked-out and cancelled bookings hold nothing.
+   */
+  public heldRange(b: Booking, today?: string): [string, string] | null {
+    if (b.status === 'confirmed' || b.status === 'pending') return [b.checkInDate, b.checkOutDate];
+    if (b.status !== 'checked_in') return null;
+    const t = today || this.getTodayDateString();
+    const tomorrow = this.addDays(t, 1);
+    return [b.checkInDate < t ? b.checkInDate : t, b.checkOutDate > tomorrow ? b.checkOutDate : tomorrow];
+  }
+
+  /** Room ids a booking holds (group bookings: several; single bookings: its room). */
+  public roomsOf(b: Booking): string[] {
+    return b.roomIds && b.roomIds.length ? b.roomIds : b.roomId ? [b.roomId] : [];
+  }
+
   // ------------------------------------------------------------
   // ROOM AVAILABILITY ENGINE (COMPUTED ON REAL DATABASE RECORDS)
   // ------------------------------------------------------------
@@ -130,17 +156,17 @@ export class HotelService {
     const room = rooms.find((r) => r.id === roomId || r.roomNumber === roomId);
     if (!room) return false;
 
-    // Availability comes only from bookings and dates (no cleaning / maintenance state). A room is
-    // free again on its guest's check-out date (check-out 11 AM, check-in 12 PM).
+    // Availability comes only from bookings (no cleaning / maintenance state), see heldRange().
+    const today = this.getTodayDateString();
     const conflicting = bookings.filter((b) => {
-      if (b.status === 'cancelled' || b.status === 'checked_out') return false;
       if (excludeBookingId && b.id === excludeBookingId) return false;
       if (b.hotelId && b.hotelId !== room.hotelId) return false;
       // A booking holds its single room or, for group / event bookings, every room in roomIds.
       const holds =
         b.roomId === room.id || (!!b.roomNumber && b.roomNumber === room.roomNumber) || (b.roomIds || []).includes(room.id);
       if (!holds) return false;
-      return checkInDate < b.checkOutDate && checkOutDate > b.checkInDate;
+      const range = this.heldRange(b, today);
+      return !!range && checkInDate < range[1] && checkOutDate > range[0];
     });
 
     return conflicting.length === 0;
@@ -194,18 +220,18 @@ export class HotelService {
   }
 
   /**
-   * Who holds each room on `date` (default today): a checked-in guest ('occupied') or an advance /
-   * event booking ('booked'). Rooms not in the map are available. Based only on bookings and dates,
-   * so a room is available again on its guest's check-out date.
+   * Who holds each room today (`date`, default today): a checked-in guest ('occupied', until they are
+   * checked out) or an advance / event booking covering today ('booked'). Rooms not in the map are
+   * available. Same rule as heldRange() and the server.
    */
   public getRoomStates(rooms: Room[], bookings: Booking[], date?: string) {
     const day = date || this.getTodayDateString();
     const roomIds = new Set(rooms.map((r) => r.id));
     const states = new Map<string, { state: 'occupied' | 'booked'; booking: Booking }>();
     for (const b of bookings) {
-      if (b.status !== 'confirmed' && b.status !== 'pending' && b.status !== 'checked_in') continue;
-      if (!(b.checkInDate <= day && day < b.checkOutDate)) continue;
-      const held = b.roomIds && b.roomIds.length ? b.roomIds : b.roomId ? [b.roomId] : [];
+      const range = this.heldRange(b, day);
+      if (!range || !(range[0] <= day && day < range[1])) continue;
+      const held = this.roomsOf(b);
       const state = b.status === 'checked_in' ? 'occupied' : 'booked';
       for (const id of held) {
         if (!roomIds.has(id)) continue;
@@ -216,32 +242,58 @@ export class HotelService {
     return states;
   }
 
-  /** Room counts for today: occupied by guests, booked by advance / event bookings, available. */
   /**
-   * Today's arrivals and departures, counted the same way on every screen.
-   * Check-ins: stays starting today (arrived = checked in or already left; the rest are still to come).
-   * Check-outs: stays ending today (left = checked out; due = still checked in). Checking a guest out
-   * moves the check-out date to the day they really left, so early check-outs count on that day.
+   * The front desk, counted ONE way on every screen: the dashboard tiles show exactly the numbers on
+   * the Check-In and Check-Out tabs, and each booking is in only one list.
+   *  Check-In tab  = arrivals (advance / event bookings due today, or late, not checked in yet)
+   *                + guests in house staying on (check-out date after today).
+   *  Check-Out tab = guests in house whose check-out date has come (due to check out)
+   *                + guests who checked out today. Earlier check-outs are listed below, not counted.
+   * Checking a guest out sets the check-out date to the day they really left.
    */
-  public getTodayMovements(bookings: Booking[], date?: string) {
-    const day = date || this.getTodayDateString();
-    const live = bookings.filter((b) => b.status !== 'cancelled');
-    const arrivals = live.filter((b) => b.checkInDate === day);
-    const arrived = arrivals.filter((b) => b.status === 'checked_in' || b.status === 'checked_out').length;
-    const departures = live.filter(
-      (b) => b.checkOutDate === day && (b.status === 'checked_in' || b.status === 'checked_out')
-    );
-    const left = departures.filter((b) => b.status === 'checked_out').length;
+  public getFrontDesk(bookings: Booking[], date?: string) {
+    const today = date || this.getTodayDateString();
+    const arrivals: Booking[] = [];
+    const inHouse: Booking[] = [];
+    const dueOut: Booking[] = [];
+    const leftToday: Booking[] = [];
+    const earlierOut: Booking[] = [];
+    for (const b of bookings) {
+      if (b.status === 'checked_in') (b.checkOutDate > today ? inHouse : dueOut).push(b);
+      else if (b.status === 'confirmed' || b.status === 'pending') {
+        if (b.checkInDate <= today && today < b.checkOutDate) arrivals.push(b);
+      } else if (b.status === 'checked_out') (b.checkOutDate === today ? leftToday : earlierOut).push(b);
+    }
     return {
-      checkIns: arrivals.length,
-      arrived,
-      toCome: arrivals.length - arrived,
-      checkOuts: departures.length,
-      left,
-      due: departures.length - left,
+      arrivals,
+      inHouse,
+      dueOut,
+      leftToday,
+      earlierOut,
+      checkIns: arrivals.length + inHouse.length,
+      checkOuts: dueOut.length + leftToday.length,
     };
   }
 
+  /**
+   * Money, the same on every screen. Collections = money received: what was paid on bills (advance
+   * at check-in, the rest at check-out) + advances of bookings not checked in yet. Pending = what
+   * guests in house still owe on their open bills. Amounts are GST-inclusive (as entered).
+   */
+  public getMoneySummary(bookings: Booking[], allFolios: BillingFolio[]) {
+    // A cancelled booking's bill is neither received nor owed (the server leaves these out too).
+    const cancelled = new Set(bookings.filter((b) => b.status === 'cancelled').map((b) => b.id));
+    const folios = allFolios.filter((f) => !f.bookingId || !cancelled.has(f.bookingId));
+    const billed = new Set(folios.map((f) => f.bookingId).filter(Boolean) as string[]);
+    const fromBills = folios.reduce((s, f) => s + (f.paidAmount || 0), 0);
+    const advances = bookings
+      .filter((b) => (b.status === 'confirmed' || b.status === 'pending') && !billed.has(b.id))
+      .reduce((s, b) => s + (b.depositPaid || 0), 0);
+    const pending = folios.filter((f) => f.status === 'open').reduce((s, f) => s + (f.balanceDue || 0), 0);
+    return { collections: Math.round(fromBills + advances), pending: Math.round(pending) };
+  }
+
+  /** Room counts for today: occupied by guests, booked by advance / event bookings, available. */
   public getRoomCountsToday(rooms: Room[], bookings: Booking[], date?: string) {
     const res = this.getReservations(rooms, bookings, date);
     const states = this.getRoomStates(rooms, bookings, date);
@@ -297,13 +349,9 @@ export class HotelService {
     const occupancyPercentage = totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0;
     const today = this.getTodayDateString();
 
-    const todayCheckIns = targetBookings.filter(
-      (b) => b.checkInDate === today && b.status !== 'cancelled'
-    ).length;
-
-    const todayCheckOuts = targetBookings.filter(
-      (b) => b.checkOutDate === today && b.status !== 'cancelled'
-    ).length;
+    const desk = this.getFrontDesk(targetBookings, today);
+    const todayCheckIns = desk.checkIns;
+    const todayCheckOuts = desk.checkOuts;
 
     const todayBookings = targetBookings.filter(
       (b) => (b.createdAt === today || b.checkInDate === today) && b.status !== 'cancelled'

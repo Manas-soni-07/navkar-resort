@@ -135,7 +135,7 @@ export const SettingsScreen: React.FC = () => {
         />
 
         <Text style={styles.versionNote}>
-          Guest Book v1.5{'\n'}
+          Guest Book v1.9{'\n'}
           Built with React Native & TiDB Cloud
         </Text>
       </ScrollView>

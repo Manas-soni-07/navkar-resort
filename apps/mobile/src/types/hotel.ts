@@ -277,6 +277,8 @@ export interface BillingFolio {
   totalAmount: number;
   paidAmount: number;
   balanceDue: number;
+  /** Discount on the bill (given at check-out). totalAmount is after it. */
+  discountAmount?: number;
   paymentMethod?: string;
   createdAt: string;
   settledAt?: string;

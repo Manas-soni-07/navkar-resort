@@ -13,7 +13,7 @@ import React, {
   useMemo,
   ReactNode,
 } from 'react';
-import { AppState } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import {
   HotelSummary,
   Room,
@@ -107,8 +107,14 @@ export interface HotelContextType {
   expensesSummary: DailyExpensesSummary;
 
   // Actions & Mutations
-  checkInGuest: (bookingId: string, roomId: string, guestKyc?: GuestKYC) => Promise<boolean>;
-  checkOutGuest: (bookingId: string) => Promise<boolean>;
+  /** ok=false comes with the server's reason (e.g. which room still has a guest). */
+  checkInGuest: (bookingId: string, roomId: string, guestKyc?: GuestKYC) => Promise<{ ok: boolean; message?: string }>;
+  checkOutGuest: (
+    bookingId: string,
+    settlement?: { extras?: { description: string; amount: number }[]; discount?: number; paymentMethod?: string }
+  ) => Promise<{ ok: boolean; message?: string; bill?: { total: number; advance: number; collected: number; refund: number } }>;
+  updateBooking: (bookingId: string, changes: Parameters<typeof apiClient.updateBooking>[1]) => Promise<{ ok: boolean; message?: string }>;
+  setBookingRooms: (bookingId: string, roomIds: string[]) => Promise<{ ok: boolean; message?: string; roomNumbers?: string[] }>;
   reassignRoom: (bookingId: string, newRoomId: string) => Promise<{ success: boolean; message?: string }>;
   isRoomAvailable: (roomId: string, checkInDate: string, checkOutDate: string, excludeBookingId?: string) => boolean;
   getAvailableRoomsForDates: (checkInDate: string, checkOutDate: string, excludeBookingId?: string) => Room[];
@@ -373,23 +379,10 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
     return rooms.filter((r) => !states.has(r.id));
   }, [rooms, bookings, todayStr]);
 
-  const todayArrivals = useMemo(
-    () =>
-      bookings.filter((b) => {
-        if (b.status === 'cancelled' || b.status === 'checked_out') return false;
-        // In-house stay: any currently checked-in guest occupying a room
-        if (b.status === 'checked_in') return true;
-        // Arrival: any scheduled booking for today that has not checked in yet
-        if (b.checkInDate === todayStr) return true;
-        return false;
-      }),
-    [bookings, todayStr]
-  );
-
-  const todayDepartures = useMemo(
-    () => bookings.filter((b) => b.checkOutDate === todayStr && b.status !== 'cancelled'),
-    [bookings, todayStr]
-  );
+  // The Check-In and Check-Out tabs (see hotelService.getFrontDesk).
+  const frontDesk = useMemo(() => hotelService.getFrontDesk(bookings, todayStr), [bookings, todayStr]);
+  const todayArrivals = useMemo(() => [...frontDesk.arrivals, ...frontDesk.inHouse], [frontDesk]);
+  const todayDepartures = useMemo(() => [...frontDesk.dueOut, ...frontDesk.leftToday], [frontDesk]);
 
   const todayBookings = useMemo(
     () => bookings.filter((b) => (b.createdAt === todayStr || b.checkInDate === todayStr) && b.status !== 'cancelled'),
@@ -455,29 +448,62 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
 
   // --- ACTIONS & MUTATIONS (PERSIST DIRECTLY TO TIDB CLOUD DATABASE) ---
   const checkInGuest = useCallback(
-    async (bookingId: string, roomId: string): Promise<boolean> => {
+    async (bookingId: string, roomId: string): Promise<{ ok: boolean; message?: string }> => {
       try {
         const room = rooms.find((r) => r.id === roomId);
         await apiClient.checkInGuest(bookingId, roomId, room?.roomNumber);
         await loadDatabaseData();
-        return true;
-      } catch (err) {
+        return { ok: true };
+      } catch (err: any) {
         console.error('Check-in error:', err);
-        return false;
+        // Someone may have changed the rooms meanwhile: show the latest state with the reason.
+        loadDatabaseData();
+        return { ok: false, message: err?.message };
       }
     },
     [rooms, loadDatabaseData]
   );
 
   const checkOutGuest = useCallback(
-    async (bookingId: string): Promise<boolean> => {
+    async (
+      bookingId: string,
+      settlement?: { extras?: { description: string; amount: number }[]; discount?: number; paymentMethod?: string }
+    ) => {
       try {
-        await apiClient.checkOutGuest(bookingId);
+        const bill = await apiClient.checkOutGuest(bookingId, settlement || {});
         await loadDatabaseData();
-        return true;
-      } catch (err) {
+        return { ok: true, bill };
+      } catch (err: any) {
         console.error('Check-out error:', err);
-        return false;
+        loadDatabaseData();
+        return { ok: false, message: err?.message };
+      }
+    },
+    [loadDatabaseData]
+  );
+
+  const updateBooking = useCallback(
+    async (bookingId: string, changes: Parameters<typeof apiClient.updateBooking>[1]) => {
+      try {
+        await apiClient.updateBooking(bookingId, changes);
+        await loadDatabaseData();
+        return { ok: true };
+      } catch (err: any) {
+        return { ok: false, message: err?.message };
+      }
+    },
+    [loadDatabaseData]
+  );
+
+  const setBookingRooms = useCallback(
+    async (bookingId: string, roomIds: string[]) => {
+      try {
+        const r = await apiClient.setBookingRooms(bookingId, roomIds);
+        await loadDatabaseData();
+        return { ok: true, roomNumbers: r.roomNumbers };
+      } catch (err: any) {
+        loadDatabaseData();
+        return { ok: false, message: err?.message };
       }
     },
     [loadDatabaseData]
@@ -560,8 +586,10 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
       try {
         await apiClient.cancelBooking(bookingId);
         await loadDatabaseData();
-      } catch (err) {
+      } catch (err: any) {
+        // e.g. the guest has checked in meanwhile (the server then refuses): say why.
         console.error('Cancel booking error:', err);
+        Alert.alert('Booking Not Cancelled', err?.message || 'Could not cancel the booking. Please try again.');
       }
     },
     [loadDatabaseData]
@@ -757,6 +785,8 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
     expensesSummary,
     checkInGuest,
     checkOutGuest,
+    updateBooking,
+    setBookingRooms,
     reassignRoom,
     isRoomAvailable,
     getAvailableRoomsForDates,

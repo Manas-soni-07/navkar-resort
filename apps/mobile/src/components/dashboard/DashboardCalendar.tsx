@@ -13,6 +13,7 @@ import { colors } from '../../theme/colors';
 import { Icon } from '../common/Icon';
 import { bookingRoomsLabel, bookingRoomCount, floorLabel } from '../../utils/formatters';
 import { hotelService } from '../../services/hotelService';
+import { useHotel } from '../../hooks/useHotel';
 
 interface DashboardCalendarProps {
   hotelId: string;
@@ -34,20 +35,8 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
   const { width } = useWindowDimensions();
   const isDesktop = width >= 1024;
 
-  // Local Indian standard date calculation
-  const todayStr = useMemo(() => {
-    try {
-      const formatter = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Kolkata',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      });
-      return formatter.format(new Date());
-    } catch {
-      return new Date().toISOString().split('T')[0];
-    }
-  }, []);
+  // Today in India, from the app (it moves on at midnight while the app stays open).
+  const { todayStr } = useHotel();
 
   const [todayYear, todayMonth, todayDay] = todayStr.split('-').map(Number);
 
@@ -59,14 +48,18 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
   const [activeModalBooking, setActiveModalBooking] = useState<Booking | null>(null);
   const [activeModalRoom, setActiveModalRoom] = useState<Room | null>(null);
 
-  // Filter bookings strictly for the active hotel (or all if hotelId is 'all')
-  const hotelBookings = useMemo(() => {
-    if (hotelId === 'all') return bookings;
-    return bookings.filter((b) => b.hotelId === hotelId);
-  }, [bookings, hotelId]);
+  // Bookings of the active hotel (or all hotels) that are still open. Settled stays (checked out)
+  // and cancelled bookings are not shown on the calendar or in the list below it.
+  const hotelBookings = useMemo(
+    () =>
+      bookings.filter(
+        (b) => (hotelId === 'all' || b.hotelId === hotelId) && b.status !== 'cancelled' && b.status !== 'checked_out'
+      ),
+    [bookings, hotelId]
+  );
 
   // Who holds each room today (bookings and dates only)
-  const roomStatesToday = useMemo(() => hotelService.getRoomStates(rooms, bookings), [rooms, bookings]);
+  const roomStatesToday = useMemo(() => hotelService.getRoomStates(rooms, bookings, todayStr), [rooms, bookings, todayStr]);
 
   // Map of rooms for quick lookup
   const roomMap = useMemo(() => {
@@ -204,9 +197,12 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
         selectedDate > b.checkInDate &&
         selectedDate < b.checkOutDate;
 
-      return isCheckIn || isCheckOut || isDuringStay;
+      // A guest still checked in after their check-out date is in the room until checked out.
+      const isDueOut = b.status === 'checked_in' && selectedDate === todayStr && b.checkOutDate < todayStr;
+
+      return isCheckIn || isCheckOut || isDuringStay || isDueOut;
     });
-  }, [hotelBookings, selectedDate]);
+  }, [hotelBookings, selectedDate, todayStr]);
 
   // Formatted Selected Date label
   const formattedSelectedDate = useMemo(() => {
@@ -224,18 +220,27 @@ export const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
     }
   }, [selectedDate]);
 
-  // Status badge style helper
+  // Status tag: where the stay stands on the selected date (same words as Check-In & Check-Out).
+  // A guest already checked in is never shown as still "to check in".
   const getBookingTag = (b: Booking, forDate: string) => {
-    if (b.checkInDate === forDate) {
-      return { text: 'Check-in Today', bg: '#DCFCE7', color: '#166534', border: '#86EFAC' };
-    }
-    if (b.checkOutDate === forDate) {
-      return { text: 'Check-out Today', bg: '#FEF3C7', color: '#92400E', border: '#FCD34D' };
-    }
+    const red = { bg: '#FEE2E2', color: '#991B1B', border: '#FCA5A5' };
+    const green = { bg: '#DCFCE7', color: '#166534', border: '#86EFAC' };
+    const amber = { bg: '#FEF3C7', color: '#92400E', border: '#FCD34D' };
+    const indigo = { bg: '#E0E7FF', color: '#3730A3', border: '#A5B4FC' };
+    const grey = { bg: '#F1F5F9', color: '#475569', border: '#CBD5E1' };
+    const isToday = forDate === todayStr;
     if (b.status === 'checked_in') {
-      return { text: 'Occupied Stay', bg: '#E0E7FF', color: '#3730A3', border: '#A5B4FC' };
+      if (isToday && b.checkOutDate <= todayStr) return { text: 'Check-out Due', ...red };
+      if (b.checkOutDate === forDate) return { text: 'Check-out', ...amber };
+      if (b.checkInDate === forDate) return { text: 'Checked In', ...green };
+      return { text: 'In House', ...indigo };
     }
-    return { text: 'Upcoming Stay', bg: '#F1F5F9', color: '#475569', border: '#CBD5E1' };
+    // Not checked in yet (advance / event booking)
+    if (isToday && b.checkOutDate <= todayStr) return { text: 'Dates Passed', ...red };
+    if (b.checkInDate === forDate) return { text: isToday ? 'Check-in Today' : 'Check-in', ...green };
+    if (isToday && b.checkInDate < todayStr) return { text: 'Arrival Late', ...amber };
+    if (b.checkOutDate === forDate) return { text: 'Check-out', ...amber };
+    return { text: 'Upcoming Stay', ...grey };
   };
 
   const getPaymentBadge = (status: Booking['paymentStatus']) => {

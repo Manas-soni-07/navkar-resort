@@ -83,23 +83,23 @@ export const AdminDashboardScreen: React.FC = () => {
     const { totalRooms, occupiedRooms, cleaningRooms, maintenanceRooms, availableRooms, reservedRooms, reservedNotChosen } =
       hotelService.getRoomCountsToday(targetRooms, targetBookings, todayStr);
 
-    // Today's check-ins / check-outs, counted the same way as the Check-In and Check-Out tabs.
-    const moves = hotelService.getTodayMovements(targetBookings, todayStr);
-    const todayCheckIns = moves.checkIns;
-    const todayCheckOuts = moves.checkOuts;
+    // Today's check-ins / check-outs: exactly the numbers on the Check-In and Check-Out tabs
+    // (hotelService.getFrontDesk). Check-ins = to check in today + in house; check-outs = due to
+    // check out + checked out today. A guest who has checked out is never counted as a check-in.
+    const desk = hotelService.getFrontDesk(targetBookings, todayStr);
+    const todayCheckIns = desk.checkIns;
+    const todayCheckOuts = desk.checkOuts;
 
     // Today's Bookings: Bookings created or scheduled for today's date
     const todayBookings = targetBookings.filter(
       (b) => (b.createdAt === todayStr || b.checkInDate === todayStr) && b.status !== 'cancelled'
     ).length;
 
-    // Financial calculations (INR)
-    const totalCollections = targetFolios
-      .filter((f) => f.status === 'settled' || (f.paidAmount && f.paidAmount > 0))
-      .reduce((acc, f) => acc + (f.paidAmount || 0), 0);
-    const pendingPayments = targetFolios
-      .filter((f) => f.status === 'open' && f.balanceDue > 0)
-      .reduce((acc, f) => acc + (f.balanceDue || 0), 0);
+    // Money (INR), the amounts staff entered (GST included): collections = money received
+    // (advances + what was paid at check-out); pending = what guests in house still owe.
+    const money = hotelService.getMoneySummary(targetBookings, targetFolios);
+    const totalCollections = money.collections;
+    const pendingPayments = money.pending;
     const totalExpenses = targetExpenses.reduce((acc, e) => acc + (e.amount || 0), 0);
 
     return {
@@ -113,7 +113,7 @@ export const AdminDashboardScreen: React.FC = () => {
       reservedNotChosen,
       todayCheckIns,
       todayCheckOuts,
-      moves,
+      desk,
       todayBookings,
       totalCollections,
       pendingPayments,
@@ -130,17 +130,9 @@ export const AdminDashboardScreen: React.FC = () => {
   };
 
   // Filtered operational lists for bottom section
-  const todayCheckInList = useMemo(() => {
-    return targetBookings.filter(
-      (b) => b.checkInDate === todayStr && b.status !== 'cancelled'
-    );
-  }, [targetBookings, todayStr]);
+  const todayCheckInList = useMemo(() => [...metrics.desk.arrivals, ...metrics.desk.inHouse], [metrics.desk]);
 
-  const todayCheckOutList = useMemo(() => {
-    return targetBookings.filter(
-      (b) => b.checkOutDate === todayStr && b.status !== 'cancelled'
-    );
-  }, [targetBookings, todayStr]);
+  const todayCheckOutList = useMemo(() => [...metrics.desk.dueOut, ...metrics.desk.leftToday], [metrics.desk]);
 
   const recentBookingsList = useMemo(() => {
     return [...targetBookings]
@@ -416,7 +408,7 @@ export const AdminDashboardScreen: React.FC = () => {
                   value={metrics.todayCheckIns.toString()}
                   icon="log-in"
                   accentColor="#059669"
-                  subtitle={`${metrics.moves.arrived} checked in · ${metrics.moves.toCome} to come`}
+                  subtitle={`${metrics.desk.inHouse.length} in house · ${metrics.desk.arrivals.length} to come`}
                   onPress={() => navigate('checkin-rooms', { hotelId: filterHotelId, initialTab: 'arrivals' })}
                 />
               </View>
@@ -428,8 +420,24 @@ export const AdminDashboardScreen: React.FC = () => {
                   value={metrics.todayCheckOuts.toString()}
                   icon="log-out"
                   accentColor="#D97706"
-                  subtitle={`${metrics.moves.left} checked out · ${metrics.moves.due} due`}
+                  subtitle={`${metrics.desk.leftToday.length} checked out · ${metrics.desk.dueOut.length} due`}
                   onPress={() => navigate('checkin-rooms', { hotelId: filterHotelId, initialTab: 'checkouts' })}
+                />
+              </View>
+
+              {/* Card 6: Rooms held today for guests still to arrive and events: total = available + occupied + booked */}
+              <View style={styles.kpiCol}>
+                <KPICard
+                  title="Booked Today"
+                  value={metrics.reservedRooms.toString()}
+                  icon="calendar"
+                  accentColor="#7C3AED"
+                  subtitle={
+                    metrics.reservedNotChosen > 0
+                      ? `incl. ${metrics.reservedNotChosen} not chosen yet`
+                      : 'Held for arrivals & events'
+                  }
+                  onPress={() => navigate('advance-booking')}
                 />
               </View>
 
@@ -443,7 +451,7 @@ export const AdminDashboardScreen: React.FC = () => {
                   value={formatCurrency(metrics.totalCollections)}
                   icon="credit-card"
                   accentColor="#16A34A"
-                  subtitle="Settled Revenue"
+                  subtitle="Received (advances + bills)"
                   onPress={() => navigate('billing')}
                 />
               </View>
@@ -453,7 +461,7 @@ export const AdminDashboardScreen: React.FC = () => {
                   value={formatCurrency(metrics.pendingPayments)}
                   icon="alert-circle"
                   accentColor="#DC2626"
-                  subtitle="Unpaid Folios"
+                  subtitle="To collect from guests in house"
                   onPress={() => navigate('billing')}
                 />
               </View>

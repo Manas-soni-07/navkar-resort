@@ -30,11 +30,12 @@ const after = (await call('GET', '/bookings?hotelId=h-villa', V)).j.find((b) => 
 check('early check-out: check-out date becomes today', co.s === 200 && after?.checkOutDate === today && after?.status === 'checked_out', JSON.stringify({ s: co.s, d: after?.checkOutDate, st: after?.status }));
 check('nights never shown as 0', after?.nightsCount >= 1, String(after?.nightsCount));
 
-// A future stay checked out by mistake keeps its dates (check-in still ahead)
+// Only a checked-in guest can be checked out: a future booking is refused and keeps its dates.
 const fut = await call('POST', '/bookings', V, { hotelId: 'h-villa', guestName: 'Future Guest', checkInDate: plus(200), checkOutDate: plus(201), roomId: rooms[0].id, roomNumber: rooms[0].roomNumber, totalAmount: 1 });
-await call('PATCH', `/bookings/${fut.j?.id}/checkout`, V);
+const futCo = await call('PATCH', `/bookings/${fut.j?.id}/checkout`, V);
 const fut2 = (await call('GET', '/bookings?hotelId=h-villa', V)).j.find((b) => b.id === fut.j?.id);
-check('future stay keeps its dates', fut2?.checkOutDate === plus(201), fut2?.checkOutDate);
+check('check-out of a future booking refused, dates kept', futCo.s === 400 && fut2?.status === 'confirmed' && fut2?.checkOutDate === plus(201), `${futCo.s} ${fut2?.status} ${fut2?.checkOutDate}`);
+await call('PATCH', `/bookings/${fut.j?.id}/cancel`, V);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -53,15 +53,18 @@ export const CheckInRoomsModal: React.FC<CheckInRoomsModalProps> = ({
       return;
     }
 
-    const success = await checkInGuest(bookingId, targetRoomId);
-    if (success) {
+    const result = await checkInGuest(bookingId, targetRoomId);
+    if (result.ok) {
       setSelectedArrivalId(null);
       setSelectedRoomId(null);
+    } else {
+      Alert.alert('Check-In Failed', result.message || 'Could not check in. Please try again.');
     }
   };
 
   const handleProcessCheckOut = async (bookingId: string) => {
-    await checkOutGuest(bookingId);
+    const result = await checkOutGuest(bookingId);
+    if (!result.ok) Alert.alert('Check-Out Failed', result.message || 'Could not check out. Please try again.');
   };
 
   return (

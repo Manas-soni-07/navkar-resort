@@ -47,28 +47,38 @@ const all = (await call('GET', '/bookings?hotelId=h-villa', A)).j.filter((b) => 
 let d0 = 120;
 while (all.some((b) => b.checkInDate < plus(d0 + 4) && b.checkOutDate > plus(d0))) d0 += 5;
 const rooms = (await call('GET', '/rooms?hotelId=h-villa', V)).j;
-const [ra, rb, rc] = rooms;
 
-const w = await call('POST', '/bookings', V, { hotelId: 'h-villa', guestName: 'Core Walk-in', guestPhone: '9000011111', checkInDate: plus(d0), checkOutDate: plus(d0 + 2), roomId: ra.id, roomNumber: ra.roomNumber, status: 'checked_in', totalAmount: 3000, depositPaid: 1000 });
-created.push(w.j?.id);
-check('single-room booking (checked in)', w.s === 201, `${w.s} ${w.j?.error || ''}`);
+// A walk-in checks in today, into a room nobody holds today (the server refuses held rooms).
+let w = null, ra = null;
+for (const r of rooms) {
+  const res = await call('POST', '/bookings', V, { hotelId: 'h-villa', guestName: 'Core Walk-in', guestPhone: '9000011111', checkInDate: today, checkOutDate: plus(2), roomId: r.id, roomNumber: r.roomNumber, status: 'checked_in', totalAmount: 3000, depositPaid: 1000 });
+  if (res.s === 201) { w = res; ra = r; break; }
+}
+created.push(w?.j?.id);
+check('single-room booking (checked in)', w?.s === 201, `${w?.s} ${w?.j?.error || ''}`);
+const [rb, rc] = rooms.filter((r) => r.id !== ra?.id);
 const folio = (await call('GET', '/folios?hotelId=h-villa', V)).j.find((f) => f.bookingId === w.j.id);
-check('bill created with GST 5%', folio?.taxAmount === 150 && folio?.totalAmount === 3150 && folio?.balanceDue === 2150, JSON.stringify({ t: folio?.taxAmount, tot: folio?.totalAmount, bal: folio?.balanceDue }));
+check('bill = amount entered, GST 5% inside it', folio?.taxAmount === Math.round(3000 - 3000 / 1.05) && folio?.totalAmount === 3000 && folio?.balanceDue === 2000, JSON.stringify({ t: folio?.taxAmount, tot: folio?.totalAmount, bal: folio?.balanceDue }));
 check('room shows occupied', (await call('GET', '/rooms?hotelId=h-villa', V)).j.find((r) => r.id === ra.id)?.status === 'occupied');
-const clash = await call('POST', '/bookings', V, { hotelId: 'h-villa', guestName: 'Clash', checkInDate: plus(d0 + 1), checkOutDate: plus(d0 + 3), roomId: ra.id, roomNumber: ra.roomNumber, totalAmount: 1 });
+const clash = await call('POST', '/bookings', V, { hotelId: 'h-villa', guestName: 'Clash', checkInDate: plus(1), checkOutDate: plus(3), roomId: ra.id, roomNumber: ra.roomNumber, totalAmount: 1 });
 check('overlapping booking on the same room -> 409', clash.s === 409, `${clash.s}`);
-const onCheckout = await call('POST', '/bookings', V, { hotelId: 'h-villa', guestName: 'Next Guest', checkInDate: plus(d0 + 2), checkOutDate: plus(d0 + 3), roomId: ra.id, roomNumber: ra.roomNumber, totalAmount: 1 });
+const onCheckout = await call('POST', '/bookings', V, { hotelId: 'h-villa', guestName: 'Next Guest', checkInDate: plus(2), checkOutDate: plus(3), roomId: ra.id, roomNumber: ra.roomNumber, totalAmount: 1 });
 created.push(onCheckout.j?.id);
 check('same room free on the check-out date', onCheckout.s === 201, `${onCheckout.s} ${onCheckout.j?.error || ''}`);
 
 const adv = await call('POST', '/bookings', V, { hotelId: 'h-villa', guestName: 'Core Advance', checkInDate: plus(d0), checkOutDate: plus(d0 + 1), roomIds: [rb.id, rc.id], totalAmount: 5000 });
 created.push(adv.j?.id);
 check('advance booking holds 2 chosen rooms', adv.s === 201 && adv.j.roomIds?.length === 2, `${adv.s} ${adv.j?.error || ''}`);
-check('walk-in into a held room -> 409', (await call('POST', '/bookings', V, { hotelId: 'h-villa', guestName: 'X', checkInDate: plus(d0), checkOutDate: plus(d0 + 1), roomId: rb.id, roomNumber: rb.roomNumber, status: 'checked_in', totalAmount: 1 })).s === 409);
+check('booking into a held room -> 409', (await call('POST', '/bookings', V, { hotelId: 'h-villa', guestName: 'X', checkInDate: plus(d0), checkOutDate: plus(d0 + 1), roomId: rb.id, roomNumber: rb.roomNumber, totalAmount: 1 })).s === 409);
 await call('PATCH', `/bookings/${adv.j.id}/cancel`, V);
 const freed = await call('POST', '/bookings', V, { hotelId: 'h-villa', guestName: 'After Cancel', checkInDate: plus(d0), checkOutDate: plus(d0 + 1), roomId: rb.id, roomNumber: rb.roomNumber, totalAmount: 1 });
 created.push(freed.j?.id);
 check('cancelling frees the rooms', freed.s === 201, `${freed.s} ${freed.j?.error || ''}`);
+
+// Export the stay while the guest is in house (check-out sets the real departure day).
+const ex = await call('GET', `/reports/guests/export?hotelId=h-villa&from=${today}&to=${today}&fields=guestName,roomNumber,rooms,nights&format=json`, A);
+const exRow = ex.j?.records?.find((r) => r.guestName === 'Core Walk-in');
+check('export JSON has the stay', exRow?.roomNumber === ra.roomNumber && exRow?.nights === 2, JSON.stringify(exRow));
 
 const co = await call('PATCH', `/bookings/${w.j.id}/checkout`, V);
 const raAfter = (await call('GET', '/rooms?hotelId=h-villa', V)).j.find((r) => r.id === ra.id);
@@ -94,9 +104,6 @@ check('payroll deducts the advances', sal?.advanceDeductions === 1500 && sal?.ba
 // ---- Export
 const fields = (await call('GET', '/reports/guests/fields', A)).j;
 check('export fields: ID number yes, room type no', fields.some((f) => f.key === 'idNumber') && !fields.some((f) => f.key === 'roomType'));
-const ex = await call('GET', `/reports/guests/export?hotelId=h-villa&from=${plus(d0)}&to=${plus(d0)}&fields=guestName,roomNumber,rooms,nights&format=json`, A);
-const exRow = ex.j?.records?.find((r) => r.guestName === 'Core Walk-in');
-check('export JSON has the stay', exRow?.roomNumber === ra.roomNumber && exRow?.nights === 2, JSON.stringify(exRow));
 
 for (const id of created.filter(Boolean)) await call('PATCH', `/bookings/${id}/cancel`, A);
 console.log(`\n${pass} passed, ${fail} failed`);

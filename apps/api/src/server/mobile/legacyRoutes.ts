@@ -16,9 +16,10 @@
 import { MobileRouter } from './router';
 import pool from './db';
 import * as XLSX from 'xlsx';
+import { GST_RATE, gstIncluded, parseItems, itemsTotal, paymentMethodOf, istStamp } from './money';
 
-/** GST on every bill (client decision 8 Dec 2026: 5%, was 18%). */
-const GST_RATE = 0.05;
+// GST is 5% (client decision 8 Dec 2026) and INCLUDED in the amounts staff enter (10 Dec 2026):
+// a bill's total is exactly the amount typed in the app; the GST part is shown inside it.
 
 const router = new MobileRouter();
 
@@ -468,11 +469,16 @@ router.post('/bookings', async (req, res) => {
 
     const id = `b-${Date.now()}`;
     const code = bookingType === 'event' ? `EVT-${Date.now().toString().slice(-4)}` : `BKG-${Date.now().toString().slice(-4)}`;
-    const totalGuests = (parseInt(adults, 10) || 1) + (parseInt(children, 10) || 0);
+    // The app sends numberOfGuests; older clients sent adults / children.
+    const totalGuests =
+      parseInt(req.body.numberOfGuests, 10) > 0
+        ? parseInt(req.body.numberOfGuests, 10)
+        : (parseInt(adults, 10) || 1) + (parseInt(children, 10) || 0);
     const roomsCount = parseInt(totalRooms, 10) || (parseInt(allocatedRooms, 10) || 1);
-    const price = parseFloat(roomPrice) || 2500;
+    const price = parseFloat(roomPrice) || 0;
     const advance = parseFloat(advanceAmount) || 0;
-    const totalAmount = parseFloat(req.body.totalAmount) || (price * roomsCount);
+    const enteredTotal = parseFloat(req.body.totalAmount);
+    const totalAmount = Number.isFinite(enteredTotal) ? enteredTotal : price * roomsCount;
     const depositPaid = parseFloat(req.body.depositPaid) || advance;
     const bookingStatus = (req.body.status ? req.body.status.toUpperCase() : 'CONFIRMED');
     const paymentStatus = depositPaid >= totalAmount ? 'paid' : depositPaid > 0 ? 'partial' : 'unpaid';
@@ -570,12 +576,12 @@ router.post('/bookings', async (req, res) => {
 
       const folioId = `fol-${Date.now()}`;
       const invoiceNum = `INV-2026-${Math.floor(10000 + Math.random() * 90000)}`;
-      const tax = Math.round(totalAmount * GST_RATE);
-      const grandTotal = totalAmount + tax;
+      const tax = gstIncluded(totalAmount);
+      const grandTotal = totalAmount;
       const balance = Math.max(0, grandTotal - depositPaid);
 
       await pool.query(
-        `INSERT INTO invoices 
+        `INSERT INTO invoices
          (id, hotelId, bookingId, invoiceNumber, subtotal, taxAmount, totalAmount, paidAmount, balanceDue, status, guestName, roomNumber, itemsJson, issuedAt)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ISSUED', ?, ?, ?, NOW())`,
         [
@@ -583,7 +589,7 @@ router.post('/bookings', async (req, res) => {
           hotelId,
           id,
           invoiceNum,
-          totalAmount,
+          totalAmount - tax,
           tax,
           grandTotal,
           depositPaid,
@@ -632,7 +638,7 @@ router.post('/bookings/walk-in', async (req, res) => {
 
     const id = `b-${Date.now()}`;
     const code = `WIK-${Date.now().toString().slice(-4)}`;
-    const totalAmt = parseFloat(totalAmount) || 2500;
+    const totalAmt = parseFloat(totalAmount) || 0;
     const deposit = parseFloat(depositPaid) || 0;
 
     await pool.query(
@@ -670,12 +676,12 @@ router.post('/bookings/walk-in', async (req, res) => {
 
     const folioId = `fol-${Date.now()}`;
     const invoiceNum = `INV-2026-${Math.floor(10000 + Math.random() * 90000)}`;
-    const tax = Math.round(totalAmt * GST_RATE);
-    const grandTotal = totalAmt + tax;
+    const tax = gstIncluded(totalAmt);
+    const grandTotal = totalAmt;
     const balance = Math.max(0, grandTotal - deposit);
 
     await pool.query(
-      `INSERT INTO invoices 
+      `INSERT INTO invoices
        (id, hotelId, bookingId, invoiceNumber, subtotal, taxAmount, totalAmount, paidAmount, balanceDue, status, guestName, roomNumber, itemsJson, issuedAt)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ISSUED', ?, ?, ?, NOW())`,
       [
@@ -683,7 +689,7 @@ router.post('/bookings/walk-in', async (req, res) => {
         hotelId,
         id,
         invoiceNum,
-        totalAmt,
+        totalAmt - tax,
         tax,
         grandTotal,
         deposit,
@@ -789,9 +795,9 @@ router.patch('/bookings/:id/checkin', async (req, res) => {
     if (existing.length === 0) {
       const folioId = `fol-${Date.now()}`;
       const invoiceNum = `INV-2026-${Math.floor(10000 + Math.random() * 90000)}`;
-      const total = parseFloat(b.totalAmount || 2500);
-      const tax = Math.round(total * GST_RATE);
-      const grandTotal = total + tax;
+      const total = parseFloat(b.totalAmount) || 0;
+      const tax = gstIncluded(total);
+      const grandTotal = total;
       const paid = parseFloat(b.depositPaid || 0);
       const balance = Math.max(0, grandTotal - paid);
 
@@ -804,7 +810,7 @@ router.patch('/bookings/:id/checkin', async (req, res) => {
           b.hotelId,
           bookingId,
           invoiceNum,
-          total,
+          total - tax,
           tax,
           grandTotal,
           paid,
@@ -1339,7 +1345,10 @@ router.get('/folios', async (req, res) => {
     const { hotelId, status } = req.query;
     if (!checkHotelAccess(req, res, hotelId)) return;
 
-    let query = 'SELECT * FROM invoices WHERE 1=1';
+    // A cancelled booking's bill is neither money received nor money owed (older app versions
+    // could cancel a guest in house, leaving the bill open).
+    let query = `SELECT * FROM invoices
+                  WHERE NOT EXISTS (SELECT 1 FROM bookings bk WHERE bk.id = invoices.bookingId AND UPPER(bk.status) = 'CANCELLED')`;
     const params = [];
 
     if (hotelId && hotelId !== 'all') {
@@ -1367,10 +1376,13 @@ router.get('/folios', async (req, res) => {
         items = [];
       }
 
-      const total = parseFloat(inv.totalAmount || 0);
-      const paid = parseFloat(inv.paidAmount || 0);
-      const balance = parseFloat(inv.balanceDue || Math.max(0, total - paid));
-      const isSettled = inv.status === 'PAID' || balance <= 0;
+      const discount = parseFloat(inv.discountAmount || 0) || 0;
+      const total = items.length ? Math.max(0, itemsTotal(items) - discount) : parseFloat(inv.totalAmount || 0);
+      const storedPaid = parseFloat(inv.paidAmount || 0);
+      const isSettled = inv.status === 'PAID' || total - storedPaid <= 0;
+      const paid = isSettled ? total : storedPaid;
+      const balance = isSettled ? 0 : Math.max(0, total - storedPaid);
+      const tax = gstIncluded(total);
 
       return {
         id: inv.id,
@@ -1381,8 +1393,9 @@ router.get('/folios', async (req, res) => {
         roomNumber: inv.roomNumber || '-',
         status: isSettled ? 'settled' : 'open',
         items,
-        subtotal: parseFloat(inv.subtotal || total * 0.85),
-        taxAmount: parseFloat(inv.taxAmount || total * GST_RATE),
+        subtotal: total - tax,
+        taxAmount: tax,
+        discountAmount: discount,
         totalAmount: total,
         paidAmount: paid,
         balanceDue: balance,
@@ -1421,9 +1434,9 @@ router.post('/folios/:id/items', async (req, res) => {
     };
 
     items.push(newItem);
-    const subtotal = items.reduce((sum, it) => sum + it.amount, 0);
-    const tax = Math.round(subtotal * GST_RATE);
-    const total = subtotal + tax;
+    const total = Math.max(0, itemsTotal(items) - (parseFloat(inv.discountAmount || 0) || 0));
+    const tax = gstIncluded(total);
+    const subtotal = total - tax;
     const balance = Math.max(0, total - parseFloat(inv.paidAmount || 0));
 
     await pool.query(
@@ -1448,24 +1461,33 @@ router.post('/folios/:id/settle', async (req, res) => {
     if (invoices.length === 0) return res.status(404).json({ error: 'Folio not found' });
     const inv = invoices[0];
 
-    const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const timeStr = istStamp();
+    const method = paymentMethodOf(paymentMethod);
+    const items = parseItems(inv.itemsJson);
+    const total = items.length
+      ? Math.max(0, itemsTotal(items) - (parseFloat(inv.discountAmount || 0) || 0))
+      : parseFloat(inv.totalAmount || 0);
+    const tax = gstIncluded(total);
+    const collected = Math.round((total - parseFloat(inv.paidAmount || 0)) * 100) / 100;
 
     await pool.query(
-      `UPDATE invoices 
-       SET status = 'PAID', paidAmount = totalAmount, balanceDue = 0, settledAt = ?, paymentMethod = ? 
+      `UPDATE invoices
+       SET status = 'PAID', subtotal = ?, taxAmount = ?, totalAmount = ?, paidAmount = ?, balanceDue = 0, settledAt = ?, paymentMethod = ?
        WHERE id = ?`,
-      [timeStr, paymentMethod || 'UPI', folioId]
+      [total - tax, tax, total, total, timeStr, method.label, folioId]
     );
 
-    const paymentId = `pmt-${Date.now()}`;
-    const txRef = `TXN-${Date.now().toString().slice(-6)}`;
-    await pool.query(
-      `INSERT INTO payments (id, hotelId, bookingId, invoiceId, transactionReference, amount, currency, paymentMethod, status, paidAt)
-       VALUES (?, ?, ?, ?, ?, ?, 'INR', 'UPI', 'COMPLETED', NOW())`,
-      [paymentId, inv.hotelId, inv.bookingId, folioId, txRef, inv.totalAmount]
-    );
+    if (collected > 0) {
+      const paymentId = `pmt-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const txRef = `TXN-${Date.now().toString().slice(-8)}-${Math.floor(100 + Math.random() * 900)}`;
+      await pool.query(
+        `INSERT INTO payments (id, hotelId, bookingId, invoiceId, transactionReference, amount, currency, paymentMethod, status, paidAt)
+         VALUES (?, ?, ?, ?, ?, ?, 'INR', ?, 'COMPLETED', NOW())`,
+        [paymentId, inv.hotelId, inv.bookingId, folioId, txRef, collected, method.code]
+      );
+    }
 
-    res.json({ success: true, folioId, status: 'settled', paidAmount: inv.totalAmount, settledAt: timeStr });
+    res.json({ success: true, folioId, status: 'settled', paidAmount: total, collected: Math.max(0, collected), settledAt: timeStr });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
