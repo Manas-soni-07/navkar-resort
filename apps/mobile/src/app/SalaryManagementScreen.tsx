@@ -49,7 +49,8 @@ export const SalaryManagementScreen: React.FC = () => {
   const [selectedMonth, setSelectedMonth] = useState(
     new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', month: 'long', year: 'numeric' }).format(new Date())
   );
-  const [filterHotel, setFilterHotel] = useState<'all' | 'h-villa' | 'h-navkar'>('all');
+  // The admin's hotel view, shared across the app and kept until changed.
+  const { adminHotelView: filterHotel, setAdminHotelView: setFilterHotel } = useHotel();
   const [payrollRows, setPayrollRows] = useState<StaffSalaryRow[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);

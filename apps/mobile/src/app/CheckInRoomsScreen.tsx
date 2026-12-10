@@ -81,6 +81,8 @@ export const CheckInRoomsScreen: React.FC = () => {
     allFolios,
     todayStr,
     switchHotel,
+    adminHotelView,
+    setAdminHotelView,
     refresh,
     setBookingRooms,
   } = useHotel();
@@ -91,10 +93,12 @@ export const CheckInRoomsScreen: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'arrivals' | 'checkouts' | 'inventory'>(
     isRoomsView ? 'inventory' : params?.initialTab === 'checkouts' ? 'checkouts' : 'arrivals'
   );
-  // Admins can see one hotel or every hotel together ("All Hotels" on the dashboard). Guest buttons
-  // and walk-ins always work inside one hotel: they switch to that hotel first.
+  // Admins can see one hotel or every hotel together ("All Hotels"). The screen opens on the admin's
+  // hotel view, which stays until the admin picks another one. Guest buttons and walk-ins work
+  // inside one hotel: they make that hotel the one in use, without changing the view.
   const canPickHotel = currentUser?.role === 'ADMIN' && hotels.length > 1;
-  const [viewAll, setViewAll] = useState<boolean>(canPickHotel && params?.hotelId === 'all');
+  // (Not from the screen's params: going Back reopens a screen with its old params.)
+  const [viewAll, setViewAll] = useState<boolean>(canPickHotel && adminHotelView === 'all');
   const [pendingWalkInHotel, setPendingWalkInHotel] = useState<string | null>(null);
   const [pendingGuestAction, setPendingGuestAction] = useState<{
     bookingId: string;
@@ -394,7 +398,6 @@ export const CheckInRoomsScreen: React.FC = () => {
       ...hotels.map((h) => ({
         text: h.name,
         onPress: () => {
-          setViewAll(false);
           switchHotel(h.id);
           setPendingWalkInHotel(h.id);
         },
@@ -748,7 +751,7 @@ export const CheckInRoomsScreen: React.FC = () => {
       setPendingGuestAction(null);
       if (b) forGuest(b, pendingGuestAction.kind);
     }
-    if (pendingWalkInHotel && !viewAll && selectedHotel.id === pendingWalkInHotel) {
+    if (pendingWalkInHotel && selectedHotel.id === pendingWalkInHotel) {
       setPendingWalkInHotel(null);
       handleOpenWalkIn();
     }
@@ -1057,11 +1060,8 @@ export const CheckInRoomsScreen: React.FC = () => {
                 key={h.id}
                 style={[styles.hotelChip, active && styles.hotelChipActive]}
                 onPress={() => {
-                  if (h.id === 'all') setViewAll(true);
-                  else {
-                    setViewAll(false);
-                    switchHotel(h.id);
-                  }
+                  setViewAll(h.id === 'all');
+                  setAdminHotelView(h.id);
                 }}
               >
                 <Text style={[styles.hotelChipText, active && styles.hotelChipTextActive]}>

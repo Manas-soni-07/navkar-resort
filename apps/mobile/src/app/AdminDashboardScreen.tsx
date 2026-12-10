@@ -42,7 +42,8 @@ export const AdminDashboardScreen: React.FC = () => {
     hotels,
     selectedHotelId,
     selectedHotel,
-    switchHotel,
+    adminHotelView,
+    setAdminHotelView,
     // Every hotel's data, so "All Hotels" really shows both hotels.
     allRooms: rooms,
     allBookings: bookings,
@@ -51,8 +52,8 @@ export const AdminDashboardScreen: React.FC = () => {
     todayStr,
   } = useHotel();
 
-  // Hotel selector: 'all', 'h-villa', 'h-navkar'
-  const [filterHotelId, setFilterHotelId] = useState<string>('all');
+  // Hotel selector: 'all', 'h-villa', 'h-navkar'. Shared across the app and kept until changed.
+  const filterHotelId = adminHotelView;
   const [showPicker, setShowPicker] = useState<boolean>(false);
   const [activeBottomTab, setActiveBottomTab] = useState<'checkins' | 'checkouts' | 'recent'>('checkins');
 
@@ -122,10 +123,7 @@ export const AdminDashboardScreen: React.FC = () => {
   }, [isAll, targetRooms, targetBookings, targetExpenses, targetFolios, hotels.length, todayStr]);
 
   const handleSelectHotelFilter = (id: string) => {
-    setFilterHotelId(id);
-    if (id !== 'all') {
-      switchHotel(id);
-    }
+    setAdminHotelView(id);
     setShowPicker(false);
   };
 

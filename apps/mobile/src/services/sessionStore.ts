@@ -38,3 +38,30 @@ export const sessionStore = {
     }
   },
 };
+
+const VIEW_KEY = 'resortos.adminHotelView.v1';
+
+/** The hotel view an admin last chose ('all' or a hotel id), kept across app restarts until logout. */
+export const adminViewStore = {
+  async load(): Promise<string | null> {
+    try {
+      return await SecureStore.getItemAsync(VIEW_KEY);
+    } catch {
+      return null;
+    }
+  },
+  async save(hotelId: string): Promise<void> {
+    try {
+      await SecureStore.setItemAsync(VIEW_KEY, hotelId);
+    } catch {
+      // The choice simply will not survive a restart.
+    }
+  },
+  async clear(): Promise<void> {
+    try {
+      await SecureStore.deleteItemAsync(VIEW_KEY);
+    } catch {
+      // ignore
+    }
+  },
+};

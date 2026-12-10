@@ -35,14 +35,14 @@ import { apiClient } from '../services/apiClient';
 
 export const SalaryAdvancesScreen: React.FC = () => {
   const { goBack } = useNavigation();
-  const { hotels } = useHotel();
+  // The admin's hotel view, shared across the app and kept until changed.
+  const { hotels, adminHotelView: filterHotel, setAdminHotelView: setFilterHotel } = useHotel();
 
   const [advances, setAdvances] = useState<StaffAdvance[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [modalVisible, setModalVisible] = useState(false);
-  const [filterHotel, setFilterHotel] = useState<string>('all');
 
   // Staff (all hotels) so every advance can show the employee's salary and what is left to pay.
   const [staffList, setStaffList] = useState<StaffMember[]>([]);

@@ -30,7 +30,8 @@ export const DailyExpensesScreen: React.FC = () => {
     recordExpense,
     selectedHotel,
     hotels,
-    switchHotel,
+    adminHotelView,
+    setAdminHotelView,
     currentUser,
   } = useHotel();
 
@@ -39,9 +40,9 @@ export const DailyExpensesScreen: React.FC = () => {
   const managerAssignedHotelId = currentUser?.hotelId || selectedHotel.id;
 
   // Hotel Filter: Admin can choose 'all', 'h-villa', 'h-navkar'. Manager is strictly locked.
-  const [filterHotelId, setFilterHotelId] = useState<string>(
-    isAdmin ? 'all' : managerAssignedHotelId
-  );
+  // Admins share one hotel view across the app (kept until they pick another one).
+  const filterHotelId = isAdmin ? adminHotelView : managerAssignedHotelId;
+  const setFilterHotelId = setAdminHotelView;
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');

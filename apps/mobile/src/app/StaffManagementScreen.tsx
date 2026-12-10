@@ -34,7 +34,7 @@ import { apiClient } from '../services/apiClient';
 
 export const StaffManagementScreen: React.FC = () => {
   const { goBack } = useNavigation();
-  const { hotels, currentUser } = useHotel();
+  const { hotels, currentUser, adminHotelView, setAdminHotelView } = useHotel();
   const isAdmin = currentUser?.role === 'ADMIN';
   // Advances still to be deducted from salary, per staff member (advances are admin-only).
   const [pendingAdv, setPendingAdv] = useState<Record<string, number>>({});
@@ -56,7 +56,10 @@ export const StaffManagementScreen: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [selectedFilterHotel, setSelectedFilterHotel] = useState<string>('all');
+  // Admins: the hotel view chosen anywhere in the app (kept until changed). Managers: a local filter.
+  const [localFilterHotel, setLocalFilterHotel] = useState<string>('all');
+  const selectedFilterHotel = isAdmin ? adminHotelView : localFilterHotel;
+  const setSelectedFilterHotel = isAdmin ? setAdminHotelView : setLocalFilterHotel;
   const [modalVisible, setModalVisible] = useState(false);
   const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
 

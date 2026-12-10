@@ -34,7 +34,7 @@ import { apiClient } from '../services/apiClient';
 
 export const HotelsManagementScreen: React.FC = () => {
   const { navigate, goBack } = useNavigation();
-  const { hotels, switchHotel, selectedHotelId, refresh } = useHotel();
+  const { hotels, selectedHotelId, adminHotelView, setAdminHotelView, currentUser, refresh } = useHotel();
 
   const [hotelList, setHotelList] = useState<HotelSummary[]>(hotels);
   const [loading, setLoading] = useState<boolean>(false);
@@ -216,7 +216,7 @@ export const HotelsManagementScreen: React.FC = () => {
         ) : (
           hotelList.map((hotel) => {
             const isActive = hotel.status !== 'inactive';
-            const isSelected = selectedHotelId === hotel.id;
+            const isSelected = (currentUser?.role === 'ADMIN' ? adminHotelView : selectedHotelId) === hotel.id;
 
             return (
               <Card key={hotel.id} padding="lg" variant="elevated" style={styles.hotelCard}>
@@ -290,7 +290,7 @@ export const HotelsManagementScreen: React.FC = () => {
                   <TouchableOpacity
                     style={[styles.actionBtn, styles.switchBtn]}
                     onPress={() => {
-                      switchHotel(hotel.id);
+                      setAdminHotelView(hotel.id);
                       navigate('admin-dashboard');
                     }}
                   >

@@ -32,7 +32,8 @@ export const BillingFoliosScreen: React.FC = () => {
     addFolioCharge,
     selectedHotel,
     hotels,
-    switchHotel,
+    adminHotelView,
+    setAdminHotelView,
     currentUser,
   } = useHotel();
 
@@ -41,9 +42,9 @@ export const BillingFoliosScreen: React.FC = () => {
   const managerAssignedHotelId = currentUser?.hotelId || selectedHotel.id;
 
   // Hotel filter
-  const [filterHotelId, setFilterHotelId] = useState<string>(
-    isAdmin ? 'all' : managerAssignedHotelId
-  );
+  // Admins share one hotel view across the app (kept until they pick another one).
+  const filterHotelId = isAdmin ? adminHotelView : managerAssignedHotelId;
+  const setFilterHotelId = setAdminHotelView;
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');

@@ -46,7 +46,7 @@ import {
 } from '../types/hotel';
 import { hotelService } from '../services/hotelService';
 import { apiClient } from '../services/apiClient';
-import { sessionStore } from '../services/sessionStore';
+import { sessionStore, adminViewStore } from '../services/sessionStore';
 
 export interface HotelContextType {
   // Authentication & Session
@@ -62,6 +62,10 @@ export interface HotelContextType {
   selectedHotel: HotelSummary;
   hotels: HotelSummary[];
   switchHotel: (hotelId: string) => void;
+  /** Admin's hotel view: 'all' or one hotel. Every screen with a hotel choice opens on it, and it
+   *  stays (also after the app is closed) until the admin picks another one, or logs out. */
+  adminHotelView: string;
+  setAdminHotelView: (hotelId: string) => void;
 
   // State loading & error handling
   isLoading: boolean;
@@ -153,6 +157,7 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
   initialHotelId = 'h-villa',
 }) => {
   const [selectedHotelId, setSelectedHotelId] = useState<string>(initialHotelId);
+  const [adminHotelViewRaw, setAdminHotelViewRaw] = useState<string>('all');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -199,7 +204,9 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
     setCurrentUser(null);
     apiClient.setAuth(null, null);
     setSelectedHotelId(initialHotelId);
+    setAdminHotelViewRaw('all');
     sessionStore.clear();
+    adminViewStore.clear();
   }, [initialHotelId]);
 
   useEffect(() => {
@@ -220,7 +227,15 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
             const merged: CurrentUser = { ...saved.user, ...user };
             apiClient.setAuth(saved.token, merged);
             if (merged.role === 'MANAGER' && merged.hotelId) setSelectedHotelId(merged.hotelId);
-            setCurrentUser(merged);
+            // An admin's hotel view from last time (kept until changed).
+            if (merged.role === 'ADMIN') {
+              const view = await adminViewStore.load();
+              if (!cancelled && view) {
+                setAdminHotelViewRaw(view);
+                if (view !== 'all') setSelectedHotelId(view);
+              }
+            }
+            if (!cancelled) setCurrentUser(merged);
           }
         } catch {
           // 401 already cleared the session via onUnauthorized; on a network error the
@@ -286,6 +301,26 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
     [currentUser]
   );
 
+  // The admin's hotel view (see adminHotelView in HotelContextType). Choosing one hotel also makes it
+  // the hotel in use; choosing 'all' keeps the hotel in use as it is. A hotel that no longer exists
+  // falls back to every hotel.
+  const adminHotelView = useMemo(
+    () =>
+      adminHotelViewRaw === 'all' || !hotels.length || hotels.some((h) => h.id === adminHotelViewRaw)
+        ? adminHotelViewRaw
+        : 'all',
+    [adminHotelViewRaw, hotels]
+  );
+  const setAdminHotelView = useCallback(
+    (hotelId: string) => {
+      if (hotelId !== 'all') switchHotel(hotelId);
+      if (currentUser?.role !== 'ADMIN') return; // managers stay on their own hotel
+      setAdminHotelViewRaw(hotelId);
+      adminViewStore.save(hotelId);
+    },
+    [switchHotel, currentUser]
+  );
+
   // Authentication against TiDB Cloud database
   const login = useCallback(
     async (
@@ -298,6 +333,9 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
         if (result.success && result.user) {
           apiClient.setAuth(result.token, result.user);
           await sessionStore.save({ token: result.token, user: result.user });
+          // A fresh sign-in starts on every hotel.
+          setAdminHotelViewRaw('all');
+          adminViewStore.clear();
           setCurrentUser(result.user);
           if (result.user.role === 'MANAGER' && result.user.hotelId) {
             setSelectedHotelId(result.user.hotelId);
@@ -750,6 +788,8 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
     selectedHotel,
     hotels,
     switchHotel,
+    adminHotelView,
+    setAdminHotelView,
     isLoading,
     error,
     kpis,

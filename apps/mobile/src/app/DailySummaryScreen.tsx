@@ -26,13 +26,13 @@ import type { Room, Booking, BillingFolio, ExpenseRecord } from '../types/hotel'
 
 export const DailySummaryScreen: React.FC = () => {
   const { goBack } = useNavigation();
-  const { currentUser, hotels } = useHotel();
+  // The admin's hotel view, shared across the app and kept until changed.
+  const { currentUser, hotels, adminHotelView: selectedHotelId, setAdminHotelView: setSelectedHotelId } = useHotel();
 
   // Role Security Check
   const isAdmin = currentUser?.role === 'ADMIN';
 
   // Filters
-  const [selectedHotelId, setSelectedHotelId] = useState<string>('all');
   const [dateFilter, setDateFilter] = useState<'today' | 'yesterday' | 'last7' | 'month'>('today');
 
   // Preview Modal
