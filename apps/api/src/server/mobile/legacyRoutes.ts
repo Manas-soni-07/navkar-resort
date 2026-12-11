@@ -468,7 +468,16 @@ router.post('/bookings', async (req, res) => {
     } = req.body;
 
     const id = `b-${Date.now()}`;
-    const code = bookingType === 'event' ? `EVT-${Date.now().toString().slice(-4)}` : `BKG-${Date.now().toString().slice(-4)}`;
+    // A reference nobody has yet (BKG-1234 / EVT-1234; longer only if 4 digits keep colliding).
+    const prefix = bookingType === 'event' ? 'EVT' : 'BKG';
+    let code = '';
+    for (let attempt = 0; attempt < 30 && !code; attempt++) {
+      const digits = attempt < 20 ? 4 : 6;
+      const candidate = `${prefix}-${String(Math.floor(Math.random() * 10 ** digits)).padStart(digits, '0')}`;
+      const [taken] = (await pool.query('SELECT 1 FROM bookings WHERE bookingReference = ? LIMIT 1', [candidate])) as any;
+      if (!taken.length) code = candidate;
+    }
+    if (!code) code = `${prefix}-${Date.now()}`;
     // The app sends numberOfGuests; older clients sent adults / children.
     const totalGuests =
       parseInt(req.body.numberOfGuests, 10) > 0

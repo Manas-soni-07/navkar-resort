@@ -114,8 +114,8 @@ async function clashes(roomIds: string[], ci: string, co: string, excludeBooking
   const [rows] = (await pool.query(
     `SELECT DISTINCT r.roomNumber, b.guestName, b.eventName, b.bookingType, b.status,
             DATE_FORMAT(b.checkInDate, '%Y-%m-%d') AS ci, DATE_FORMAT(b.checkOutDate, '%Y-%m-%d') AS co
-       FROM bookings b JOIN rooms r ON r.id IN (${roomIds.map(() => '?').join(',')}) AND ${holdsRoomSql('b', 'r')}
-      WHERE b.id <> ? AND b.hotelId = r.hotelId AND ${holdsSql('b')}
+       FROM bookings b JOIN rooms r ON r.id IN (${roomIds.map(() => '?').join(',')})
+      WHERE ${holdsRoomSql('b', 'r')} AND b.id <> ? AND b.hotelId = r.hotelId AND ${holdsSql('b')}
       ORDER BY CAST(r.roomNumber AS UNSIGNED), r.roomNumber`,
     [...roomIds, excludeBookingId, ...holdParams(ci, co)]
   )) as any;

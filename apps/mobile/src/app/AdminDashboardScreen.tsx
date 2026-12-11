@@ -425,22 +425,6 @@ export const AdminDashboardScreen: React.FC = () => {
                 />
               </View>
 
-              {/* Card 6: Rooms held today for guests still to arrive and events: total = available + occupied + booked */}
-              <View style={styles.kpiCol}>
-                <KPICard
-                  title="Booked Today"
-                  value={metrics.reservedRooms.toString()}
-                  icon="calendar"
-                  accentColor="#7C3AED"
-                  subtitle={
-                    metrics.reservedNotChosen > 0
-                      ? `incl. ${metrics.reservedNotChosen} not chosen yet`
-                      : 'Held for arrivals & events'
-                  }
-                  onPress={() => navigate('advance-booking')}
-                />
-              </View>
-
             </View>
 
             {/* Financial Overview Cards */}

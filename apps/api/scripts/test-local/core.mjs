@@ -4,6 +4,8 @@
 //   node apps/api/scripts/test-local/core.mjs            (BASE defaults to http://127.0.0.1:3100/api/m)
 // Test users must have the password in TEST_PASSWORD (default LocalTest#2026) in the local copy.
 const BASE = process.env.BASE || 'http://127.0.0.1:3100/api/m';
+// Unique per run, so stays left by earlier runs are never mistaken for this one.
+const CORE_GUEST = `Core Walk-in ${Date.now().toString(36)}`;
 const PW = process.env.TEST_PASSWORD || 'LocalTest#2026';
 const call = async (m, p, t, b) => {
   const r = await fetch(BASE + p, { method: m, headers: { 'Content-Type': 'application/json', ...(t ? { Authorization: `Bearer ${t}` } : {}) }, body: b ? JSON.stringify(b) : undefined });
@@ -51,7 +53,7 @@ const rooms = (await call('GET', '/rooms?hotelId=h-villa', V)).j;
 // A walk-in checks in today, into a room nobody holds today (the server refuses held rooms).
 let w = null, ra = null;
 for (const r of rooms) {
-  const res = await call('POST', '/bookings', V, { hotelId: 'h-villa', guestName: 'Core Walk-in', guestPhone: '9000011111', checkInDate: today, checkOutDate: plus(2), roomId: r.id, roomNumber: r.roomNumber, status: 'checked_in', totalAmount: 3000, depositPaid: 1000 });
+  const res = await call('POST', '/bookings', V, { hotelId: 'h-villa', guestName: CORE_GUEST, guestPhone: '9000011111', checkInDate: today, checkOutDate: plus(2), roomId: r.id, roomNumber: r.roomNumber, status: 'checked_in', totalAmount: 3000, depositPaid: 1000 });
   if (res.s === 201) { w = res; ra = r; break; }
 }
 created.push(w?.j?.id);
@@ -77,7 +79,7 @@ check('cancelling frees the rooms', freed.s === 201, `${freed.s} ${freed.j?.erro
 
 // Export the stay while the guest is in house (check-out sets the real departure day).
 const ex = await call('GET', `/reports/guests/export?hotelId=h-villa&from=${today}&to=${today}&fields=guestName,roomNumber,rooms,nights&format=json`, A);
-const exRow = ex.j?.records?.find((r) => r.guestName === 'Core Walk-in');
+const exRow = ex.j?.records?.find((r) => r.guestName === CORE_GUEST);
 check('export JSON has the stay', exRow?.roomNumber === ra.roomNumber && exRow?.nights === 2, JSON.stringify(exRow));
 
 const co = await call('PATCH', `/bookings/${w.j.id}/checkout`, V);
