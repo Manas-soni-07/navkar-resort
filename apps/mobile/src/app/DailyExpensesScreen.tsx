@@ -39,7 +39,7 @@ export const DailyExpensesScreen: React.FC = () => {
   const isAdmin = currentUser?.role === 'ADMIN';
   const managerAssignedHotelId = currentUser?.hotelId || selectedHotel.id;
 
-  // Hotel Filter: Admin can choose 'all', 'h-villa', 'h-navkar'. Manager is strictly locked.
+  // Hotel Filter: Admin can choose 'all' or one of their hotels. Manager is strictly locked.
   // Admins share one hotel view across the app (kept until they pick another one).
   const filterHotelId = isAdmin ? adminHotelView : managerAssignedHotelId;
   const setFilterHotelId = setAdminHotelView;
@@ -52,7 +52,7 @@ export const DailyExpensesScreen: React.FC = () => {
   // Expense whose receipts are being viewed/uploaded
   const [receiptExpense, setReceiptExpense] = useState<ExpenseRecord | null>(null);
   const [targetHotelId, setTargetHotelId] = useState<string>(
-    isAdmin ? 'h-villa' : managerAssignedHotelId
+    isAdmin ? hotels[0]?.id || '' : managerAssignedHotelId
   );
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<ExpenseCategory>('Electricity');

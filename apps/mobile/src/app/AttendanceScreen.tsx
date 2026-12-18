@@ -41,7 +41,7 @@ export const AttendanceScreen: React.FC = () => {
   const isAdmin = currentUser?.role === 'ADMIN';
   const managerAssignedHotelId = currentUser?.hotelId || selectedHotel.id;
 
-  // Hotel Filter: Admin can choose 'all', 'h-villa', 'h-navkar'. Manager locked.
+  // Hotel Filter: Admin can choose 'all' or one of their hotels. Manager locked.
   // Admins share one hotel view across the app (kept until they pick another one).
   const filterHotelId = isAdmin ? adminHotelView : managerAssignedHotelId;
   const setFilterHotelId = setAdminHotelView;
@@ -138,7 +138,7 @@ export const AttendanceScreen: React.FC = () => {
   const [newShift, setNewShift] = useState<StaffShift>('Morning');
   const [newPhone, setNewPhone] = useState('');
   const [newHotelId, setNewHotelId] = useState<string>(
-    isAdmin ? 'h-villa' : managerAssignedHotelId
+    isAdmin ? hotels[0]?.id || '' : managerAssignedHotelId
   );
   const [newSalary, setNewSalary] = useState('');
 

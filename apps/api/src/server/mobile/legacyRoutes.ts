@@ -37,6 +37,25 @@ function checkHotelAccess(req, res, targetHotelId) {
   return true;
 }
 
+/**
+ * `<col> IN (?, ...)` over the hotels the signed-in user may see, pushing the ids onto params.
+ * The list comes from the access policy (x-allowed-hotels, set from the account, never from the
+ * client), so "all hotels" means all hotels of the caller's own organization and nobody else's.
+ */
+function scopeSql(req, params, col = 'hotelId') {
+  const ids = String(req.headers['x-allowed-hotels'] || '').split(',').filter(Boolean);
+  if (!ids.length) return '1=0';
+  params.push(...ids);
+  return `${col} IN (${ids.map(() => '?').join(',')})`;
+}
+
+/** The caller's organization (set by the access policy from the account). */
+function orgOf(req) {
+  const org = req.headers['x-user-org'];
+  if (!org) throw new Error('Organization missing from request context');
+  return org;
+}
+
 // --- Indian Standard Time (IST, UTC+5:30) Formatting Helpers ---
 function formatISTDate(d) {
   if (!d) return '';
@@ -113,14 +132,16 @@ router.get('/health', async (req, res) => {
 // ==========================================
 router.get('/hotels', async (req, res) => {
   try {
+    const params = [];
+    const where = scopeSql(req, params, 'h.id');
     const [hotels] = await pool.query(`
       SELECT h.*, 
              COALESCE((SELECT COUNT(*) FROM rooms r WHERE r.hotelId = h.id), 0) AS totalRooms,
              COALESCE((SELECT u.fullName FROM users u WHERE u.hotelId = h.id AND u.role = 'MANAGER' LIMIT 1), 'Assigned Property Manager') AS managerName
       FROM hotels h
-      WHERE h.id IN ('h-villa', 'h-navkar')
+      WHERE ${where}
       ORDER BY h.name ASC
-    `);
+    `, params);
 
     // Map fields for frontend compatibility
     const mapped = hotels.map((h) => ({
@@ -132,13 +153,13 @@ router.get('/hotels', async (req, res) => {
       city: h.city,
       state: h.state,
       starRating: h.starRating || 4,
-      totalRooms: h.totalRooms || (h.id === 'h-villa' ? 15 : 70),
+      totalRooms: Number(h.totalRooms) || 0,
       contactPhone: h.contactPhone || '+91 98290 00000',
-      contactEmail: h.contactEmail || `${h.id}@resortos.com`,
+      contactEmail: h.contactEmail || '',
       receptionPhone: h.receptionPhone,
       managerName: h.managerName,
       currency: h.currency || 'INR',
-      tagline: h.id === 'h-villa' ? 'Boutique Heritage Villa' : 'Palatial Destination Resort',
+      tagline: h.id === 'h-villa' ? 'Boutique Heritage Villa' : h.id === 'h-navkar' ? 'Palatial Destination Resort' : '',
       checkInTime: h.checkInTime || '12:00 PM',
       checkOutTime: h.checkOutTime || '11:00 AM',
       status: (h.status || 'ACTIVE').toLowerCase(),
@@ -158,8 +179,8 @@ router.post('/hotels', async (req, res) => {
 
     await pool.query(
       `INSERT INTO hotels (id, organizationId, name, slug, code, address, city, state, country, postalCode, contactPhone, contactEmail, checkInTime, checkOutTime, status, createdAt, updatedAt)
-       VALUES (?, 'org-resortos', ?, ?, ?, ?, ?, ?, 'India', '302001', ?, ?, ?, ?, ?, NOW(), NOW())`,
-      [id, name, slug, code || 'HTL', address || '', city || 'Jaipur', state || 'Rajasthan', contactPhone || '', contactEmail || '', checkInTime || '12:00 PM', checkOutTime || '11:00 AM', (status || 'ACTIVE').toUpperCase()]
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'India', '302001', ?, ?, ?, ?, ?, NOW(), NOW())`,
+      [id, orgOf(req), name, slug, code || 'HTL', address || '', city || 'Jaipur', state || 'Rajasthan', contactPhone || '', contactEmail || '', checkInTime || '12:00 PM', checkOutTime || '11:00 AM', (status || 'ACTIVE').toUpperCase()]
     );
 
     res.status(201).json({ success: true, id, name });
@@ -202,9 +223,9 @@ router.get('/managers', async (req, res) => {
       SELECT u.id, u.email, u.fullName, u.phone, u.role, u.status, u.hotelId, h.name as hotelName, u.createdAt
       FROM users u
       LEFT JOIN hotels h ON u.hotelId = h.id
-      WHERE u.role = 'MANAGER'
+      WHERE u.role = 'MANAGER' AND u.organizationId = ?
       ORDER BY u.fullName ASC
-    `);
+    `, [orgOf(req)]);
     res.json(managers);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -249,7 +270,7 @@ router.get('/rooms', async (req, res) => {
       query += ' AND hotelId = ?';
       params.push(hotelId);
     } else {
-      query += " AND hotelId IN ('h-villa', 'h-navkar')";
+      query += ' AND ' + scopeSql(req, params);
     }
 
     if (status && status !== 'ALL') {
@@ -292,7 +313,7 @@ router.get('/rooms', async (req, res) => {
 router.post('/rooms', async (req, res) => {
   try {
     const { hotelId, roomNumber, floor, category, ratePerNight, status } = req.body;
-    const id = `rm-${hotelId === 'h-villa' ? 'v' : 'n'}-${roomNumber}`;
+    const id = `rm-${hotelId === 'h-villa' ? 'v' : hotelId === 'h-navkar' ? 'n' : hotelId}-${roomNumber}`;
     const rate = parseFloat(ratePerNight) || 2500;
 
     await pool.query(
@@ -346,7 +367,7 @@ router.get('/bookings', async (req, res) => {
       query += ' AND hotelId = ?';
       params.push(hotelId);
     } else {
-      query += " AND hotelId IN ('h-villa', 'h-navkar')";
+      query += ' AND ' + scopeSql(req, params);
     }
 
     if (type) {
@@ -505,8 +526,8 @@ router.post('/bookings', async (req, res) => {
       const cleanPhone = String(guestPhone).replace(/\D/g, '').slice(-10);
       if (cleanPhone.length >= 10) {
         const [existingGuests] = await pool.query(
-          `SELECT id FROM guests WHERE RIGHT(REPLACE(phone, ' ', ''), 10) = ? ORDER BY (idNumber IS NOT NULL AND idNumber != '') DESC, updatedAt DESC LIMIT 1`,
-          [cleanPhone]
+          `SELECT id FROM guests WHERE organizationId = ? AND RIGHT(REPLACE(phone, ' ', ''), 10) = ? ORDER BY (idNumber IS NOT NULL AND idNumber != '') DESC, updatedAt DESC LIMIT 1`,
+          [orgOf(req), cleanPhone]
         );
         if (existingGuests.length > 0) {
           guestId = existingGuests[0].id;
@@ -534,8 +555,8 @@ router.post('/bookings', async (req, res) => {
       const lName = nameParts.slice(1).join(' ') || '';
       await pool.query(
         `INSERT INTO guests (id, organizationId, firstName, lastName, phone, email, idType, idNumber, nationality, address, city, country, createdAt, updatedAt)
-         VALUES (?, 'org-resortos', ?, ?, ?, ?, ?, ?, 'Indian', ?, ?, 'India', NOW(), NOW())`,
-        [guestId, fName, lName, guestPhone || '', guestEmail || '', kycType, kycNumber, kycAddress, kycCity]
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Indian', ?, ?, 'India', NOW(), NOW())`,
+        [guestId, orgOf(req), fName, lName, guestPhone || '', guestEmail || '', kycType, kycNumber, kycAddress, kycCity]
       );
     }
 
@@ -745,8 +766,8 @@ router.patch('/bookings/:id/checkin', async (req, res) => {
           const cleanPhone = String(b.guestPhone).replace(/\D/g, '').slice(-10);
           if (cleanPhone.length >= 10) {
             const [gRows] = await pool.query(
-              `SELECT id FROM guests WHERE RIGHT(REPLACE(phone, ' ', ''), 10) = ? ORDER BY (idNumber IS NOT NULL AND idNumber != '') DESC, updatedAt DESC LIMIT 1`,
-              [cleanPhone]
+              `SELECT id FROM guests WHERE organizationId = ? AND RIGHT(REPLACE(phone, ' ', ''), 10) = ? ORDER BY (idNumber IS NOT NULL AND idNumber != '') DESC, updatedAt DESC LIMIT 1`,
+              [orgOf(req), cleanPhone]
             );
             if (gRows.length > 0) foundGuestId = gRows[0].id;
           }
@@ -767,9 +788,10 @@ router.patch('/bookings/:id/checkin', async (req, res) => {
           const lastName = nameParts.slice(1).join(' ') || '';
           await pool.query(
             `INSERT INTO guests (id, organizationId, firstName, lastName, email, phone, idType, idNumber, nationality, city, country, createdAt, updatedAt)
-             VALUES (?, 'org-resortos', ?, ?, ?, ?, ?, ?, 'Indian', ?, 'India', NOW(), NOW())`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Indian', ?, 'India', NOW(), NOW())`,
             [
               newGuestId,
+              orgOf(req),
               firstName,
               lastName,
               b.guestEmail || '',
@@ -932,7 +954,7 @@ router.get('/staff', async (req, res) => {
       query += ' AND hotelId = ?';
       params.push(hotelId);
     } else {
-      query += " AND hotelId IN ('h-villa', 'h-navkar')";
+      query += ' AND ' + scopeSql(req, params);
     }
 
     query += ' ORDER BY fullName ASC';
@@ -964,7 +986,7 @@ router.post('/staff', async (req, res) => {
   try {
     const { hotelId, fullName, phone, role, department, shift, monthlySalary, joinDate } = req.body;
     const id = `stf-${Date.now()}`;
-    const code = `EMP-${hotelId === 'h-villa' ? 'TV' : 'NP'}-${Date.now().toString().slice(-4)}`;
+    const code = `EMP-${hotelId === 'h-villa' ? 'TV' : hotelId === 'h-navkar' ? 'NP' : 'ST'}-${Date.now().toString().slice(-4)}`;
     const names = (fullName || 'Staff Member').split(' ');
     const first = names[0] || 'Staff';
     const last = names.slice(1).join(' ') || 'Member';
@@ -1045,7 +1067,7 @@ router.get('/attendance', async (req, res) => {
       query += ' AND a.hotelId = ?';
       params.push(hotelId);
     } else {
-      query += " AND a.hotelId IN ('h-villa', 'h-navkar')";
+      query += ' AND ' + scopeSql(req, params, 'a.hotelId');
     }
 
     const [rows] = await pool.query(query, params);
@@ -1099,7 +1121,7 @@ router.get('/salary-advances', async (req, res) => {
       query += ' AND sa.hotelId = ?';
       params.push(hotelId);
     } else {
-      query += " AND sa.hotelId IN ('h-villa', 'h-navkar')";
+      query += ' AND ' + scopeSql(req, params, 'sa.hotelId');
     }
 
     query += ' ORDER BY sa.advanceDate DESC';
@@ -1184,7 +1206,7 @@ router.get('/salaries', async (req, res) => {
       staffQuery += ' AND s.hotelId = ?';
       params.push(hotelId);
     } else {
-      staffQuery += " AND s.hotelId IN ('h-villa', 'h-navkar')";
+      staffQuery += ' AND ' + scopeSql(req, params, 's.hotelId');
     }
 
     const [staffList] = await pool.query(staffQuery, params);
@@ -1208,7 +1230,7 @@ router.get('/salaries', async (req, res) => {
         staffName: s.fullName || 'Staff Member',
         role: s.role || 'Staff',
         hotelId: s.hotelId,
-        hotelName: s.hotelName || (s.hotelId === 'h-villa' ? 'THE VILLA' : 'NAVKAR PALACE & RESORT'),
+        hotelName: s.hotelName || '',
         baseSalary: base,
         totalDays: 30,
         presentDays: idx % 2 === 0 ? 30 : 28,
@@ -1260,7 +1282,7 @@ router.get('/expenses', async (req, res) => {
       query += ' AND hotelId = ?';
       params.push(hotelId);
     } else {
-      query += " AND hotelId IN ('h-villa', 'h-navkar')";
+      query += ' AND ' + scopeSql(req, params);
     }
 
     if (category && category !== 'ALL') {
@@ -1271,6 +1293,9 @@ router.get('/expenses', async (req, res) => {
     query += ' ORDER BY expenseDate DESC, createdAt DESC';
 
     const [rows] = await pool.query(query, params);
+    const hotelNameParams = [];
+    const [hotelNameRows] = await pool.query(`SELECT id, name FROM hotels WHERE ${scopeSql(req, hotelNameParams, 'id')}`, hotelNameParams);
+    const hotelNames = new Map(hotelNameRows.map((h) => [h.id, h.name]));
 
     const mapped = rows.map((e) => {
       let cat = 'Misc';
@@ -1284,7 +1309,7 @@ router.get('/expenses', async (req, res) => {
       return {
         id: e.id,
         hotelId: e.hotelId,
-        hotelName: e.hotelId === 'h-villa' ? 'THE VILLA' : 'NAVKAR PALACE & RESORT',
+        hotelName: hotelNames.get(e.hotelId) || '',
         title: e.title || 'Expense',
         category: cat,
         amount: parseFloat(e.amount || 0),
@@ -1364,7 +1389,7 @@ router.get('/folios', async (req, res) => {
       query += ' AND hotelId = ?';
       params.push(hotelId);
     } else {
-      query += " AND hotelId IN ('h-villa', 'h-navkar')";
+      query += ' AND ' + scopeSql(req, params);
     }
 
     if (status && status !== 'ALL') {
@@ -1510,7 +1535,7 @@ router.get('/banquets', async (req, res) => {
     const { hotelId } = req.query;
     let query = 'SELECT * FROM banquet_events WHERE 1=1';
     const params = [];
-    if (hotelId && hotelId !== 'all') { query += ' AND hotelId = ?'; params.push(hotelId); }
+    if (hotelId && hotelId !== 'all') { query += ' AND hotelId = ?'; params.push(hotelId); } else { query += ' AND ' + scopeSql(req, params); }
     query += ' ORDER BY eventDate ASC';
     const [rows] = await pool.query(query, params);
     res.json(rows);
@@ -1539,7 +1564,7 @@ router.get('/dining/orders', async (req, res) => {
     const { hotelId } = req.query;
     let query = 'SELECT * FROM dining_orders WHERE 1=1';
     const params = [];
-    if (hotelId && hotelId !== 'all') { query += ' AND hotelId = ?'; params.push(hotelId); }
+    if (hotelId && hotelId !== 'all') { query += ' AND hotelId = ?'; params.push(hotelId); } else { query += ' AND ' + scopeSql(req, params); }
     query += ' ORDER BY createdAt DESC';
     const [rows] = await pool.query(query, params);
     res.json(rows);
@@ -1571,7 +1596,7 @@ router.get('/housekeeping/tickets', async (req, res) => {
     const { hotelId } = req.query;
     let query = 'SELECT * FROM housekeeping_tickets WHERE 1=1';
     const params = [];
-    if (hotelId && hotelId !== 'all') { query += ' AND hotelId = ?'; params.push(hotelId); }
+    if (hotelId && hotelId !== 'all') { query += ' AND hotelId = ?'; params.push(hotelId); } else { query += ' AND ' + scopeSql(req, params); }
     query += ' ORDER BY createdAt DESC';
     const [rows] = await pool.query(query, params);
     res.json(rows);
@@ -1610,7 +1635,7 @@ router.get('/spa/bookings', async (req, res) => {
     const { hotelId } = req.query;
     let query = 'SELECT * FROM spa_bookings WHERE 1=1';
     const params = [];
-    if (hotelId && hotelId !== 'all') { query += ' AND hotelId = ?'; params.push(hotelId); }
+    if (hotelId && hotelId !== 'all') { query += ' AND hotelId = ?'; params.push(hotelId); } else { query += ' AND ' + scopeSql(req, params); }
     query += ' ORDER BY date DESC, timeSlot ASC';
     const [rows] = await pool.query(query, params);
     res.json(rows);
@@ -1653,7 +1678,7 @@ router.get('/concierge/bookings', async (req, res) => {
     const { hotelId } = req.query;
     let query = 'SELECT * FROM concierge_bookings WHERE 1=1';
     const params = [];
-    if (hotelId && hotelId !== 'all') { query += ' AND hotelId = ?'; params.push(hotelId); }
+    if (hotelId && hotelId !== 'all') { query += ' AND hotelId = ?'; params.push(hotelId); } else { query += ' AND ' + scopeSql(req, params); }
     query += ' ORDER BY date DESC';
     const [rows] = await pool.query(query, params);
     res.json(rows);
@@ -1686,7 +1711,7 @@ router.get('/shift-handovers', async (req, res) => {
     const { hotelId } = req.query;
     let query = 'SELECT * FROM shift_handovers WHERE 1=1';
     const params = [];
-    if (hotelId && hotelId !== 'all') { query += ' AND hotelId = ?'; params.push(hotelId); }
+    if (hotelId && hotelId !== 'all') { query += ' AND hotelId = ?'; params.push(hotelId); } else { query += ' AND ' + scopeSql(req, params); }
     query += ' ORDER BY createdAt DESC';
     const [rows] = await pool.query(query, params);
     res.json(rows);
@@ -1734,15 +1759,15 @@ router.get('/dashboard/kpis', async (req, res) => {
     const { hotelId } = req.query;
     if (!checkHotelAccess(req, res, hotelId)) return;
 
-    let roomWhere = "hotelId IN ('h-villa', 'h-navkar')";
-    let bookWhere = "hotelId IN ('h-villa', 'h-navkar')";
     const params = [];
-
+    let roomWhere;
     if (hotelId && hotelId !== 'all') {
       roomWhere = 'hotelId = ?';
-      bookWhere = 'hotelId = ?';
       params.push(hotelId);
+    } else {
+      roomWhere = scopeSql(req, params);
     }
+    const bookWhere = roomWhere;
 
     const [roomCounts] = await pool.query(
       `SELECT 
@@ -1772,7 +1797,7 @@ router.get('/dashboard/kpis', async (req, res) => {
          SUM(CASE WHEN (DATE(createdAt) = ? OR DATE(checkInDate) = ?) AND UPPER(status) != 'CANCELLED' THEN 1 ELSE 0 END) as todayBookings
        FROM bookings 
        WHERE ${bookWhere}`,
-      [todayStr, todayStr, todayStr, todayStr, ...(hotelId && hotelId !== 'all' ? [hotelId] : [])]
+      [todayStr, todayStr, todayStr, todayStr, ...params]
     );
 
     const bc = bookingCounts[0] || {};
@@ -1798,11 +1823,13 @@ router.get('/dashboard/daily-summary', async (req, res) => {
     const { hotelId } = req.query;
     if (!checkHotelAccess(req, res, hotelId)) return;
 
-    let filter = "hotelId IN ('h-villa', 'h-navkar')";
     const params = [];
+    let filter;
     if (hotelId && hotelId !== 'all') {
       filter = 'hotelId = ?';
       params.push(hotelId);
+    } else {
+      filter = scopeSql(req, params);
     }
 
     const [invoiceAgg] = await pool.query(
@@ -1866,18 +1893,23 @@ router.get('/dashboard/daily-summary', async (req, res) => {
 // ==========================================
 router.get('/sync/summary', async (req, res) => {
   try {
-    const [hotels] = await pool.query("SELECT COUNT(*) as c FROM hotels WHERE id IN ('h-villa', 'h-navkar')");
-    const [rooms] = await pool.query("SELECT COUNT(*) as c FROM rooms WHERE hotelId IN ('h-villa', 'h-navkar')");
-    const [bookings] = await pool.query("SELECT COUNT(*) as c FROM bookings WHERE hotelId IN ('h-villa', 'h-navkar')");
-    const [staff] = await pool.query("SELECT COUNT(*) as c FROM staff WHERE hotelId IN ('h-villa', 'h-navkar')");
-    const [advances] = await pool.query("SELECT COUNT(*) as c FROM staff_advances WHERE hotelId IN ('h-villa', 'h-navkar')");
-    const [expenses] = await pool.query("SELECT COUNT(*) as c FROM expenses WHERE hotelId IN ('h-villa', 'h-navkar')");
-    const [banquets] = await pool.query("SELECT COUNT(*) as c FROM banquet_events WHERE hotelId IN ('h-villa', 'h-navkar')");
-    const [dining] = await pool.query("SELECT COUNT(*) as c FROM dining_orders WHERE hotelId IN ('h-villa', 'h-navkar')");
-    const [housekeeping] = await pool.query("SELECT COUNT(*) as c FROM housekeeping_tickets WHERE hotelId IN ('h-villa', 'h-navkar')");
-    const [spa] = await pool.query("SELECT COUNT(*) as c FROM spa_bookings WHERE hotelId IN ('h-villa', 'h-navkar')");
-    const [concierge] = await pool.query("SELECT COUNT(*) as c FROM concierge_bookings WHERE hotelId IN ('h-villa', 'h-navkar')");
-    const [shift] = await pool.query("SELECT COUNT(*) as c FROM shift_handovers WHERE hotelId IN ('h-villa', 'h-navkar')");
+    const count = async (table, col = 'hotelId') => {
+      const p = [];
+      const [r] = await pool.query(`SELECT COUNT(*) as c FROM ${table} WHERE ${scopeSql(req, p, col)}`, p);
+      return r;
+    };
+    const hotels = await count('hotels', 'id');
+    const rooms = await count('rooms');
+    const bookings = await count('bookings');
+    const staff = await count('staff');
+    const advances = await count('staff_advances');
+    const expenses = await count('expenses');
+    const banquets = await count('banquet_events');
+    const dining = await count('dining_orders');
+    const housekeeping = await count('housekeeping_tickets');
+    const spa = await count('spa_bookings');
+    const concierge = await count('concierge_bookings');
+    const shift = await count('shift_handovers');
 
     res.json({
       status: 'SYNCHRONIZED',

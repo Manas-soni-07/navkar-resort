@@ -84,9 +84,10 @@ export class ApiClient {
   }
 
   /** Called when the server rejects the session (expired, revoked or deactivated account). */
-  private unauthorizedHandler: (() => void) | null = null;
+  private unauthorizedHandler: ((notice: string | null) => void) | null = null;
 
-  public onUnauthorized(handler: (() => void) | null) {
+  /** handler gets a message to show on the sign-in screen (e.g. a demo account that has expired), or null. */
+  public onUnauthorized(handler: ((notice: string | null) => void) | null) {
     this.unauthorizedHandler = handler;
   }
 
@@ -156,17 +157,19 @@ export class ApiClient {
 
       if (!response.ok) {
         let backendErrorMsg = '';
+        let backendErrorCode = '';
         try {
           const errorJson = await response.json();
           if (errorJson && errorJson.error) {
             backendErrorMsg = errorJson.error;
           }
+          if (errorJson && typeof errorJson.code === 'string') backendErrorCode = errorJson.code;
         } catch {}
 
         if (response.status === 401) {
           // A failed sign-in attempt is not an expired session.
           if (!endpoint.startsWith('/auth/login') && this.authToken) {
-            this.unauthorizedHandler?.();
+            this.unauthorizedHandler?.(backendErrorCode === 'TRIAL_EXPIRED' ? backendErrorMsg : null);
           }
           throw new Error(
             backendErrorMsg ||

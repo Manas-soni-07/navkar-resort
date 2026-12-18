@@ -213,6 +213,11 @@ model Organization {
   taxNumber    String?
   contactEmail String
   contactPhone String?
+  // Trial / demo organizations: access lasts trialMinutes, counted in real time from the first
+  // sign-in of any of its accounts (trialEndsAt is set then). After trialEndsAt nobody in the
+  // organization can sign in or use an existing session. Both null = a normal, permanent account.
+  trialMinutes Int?
+  trialEndsAt  DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @default(now()) @updatedAt
 

@@ -46,10 +46,6 @@ export const SplashScreen: React.FC = () => {
             resizeMode="contain"
             accessibilityLabel="Guest Book - Hotel Check-in Software"
           />
-
-          <View style={styles.versionBadge}>
-            <Text style={styles.versionText}>THE VILLA & NAVKAR PALACE</Text>
-          </View>
         </View>
 
         {/* Loading / Status Indicator */}

@@ -21,6 +21,34 @@ export interface AuthUser {
   role: UserRole;
   organizationId: string;
   hotelId: string | null;
+  /** End of a trial/demo organization's access (ISO), or null for a permanent account. */
+  trialEndsAt: string | null;
+}
+
+export const TRIAL_EXPIRED_MESSAGE =
+  'This demo account has expired. Please contact us to continue using Guest Book.';
+
+/** A trial is over once its end time has passed (real time, not time spent in the app). */
+export function trialExpired(trialEndsAt: Date | null | undefined, now = new Date()): boolean {
+  return !!trialEndsAt && trialEndsAt.getTime() <= now.getTime();
+}
+
+/**
+ * At sign-in: start a trial organization's clock on its first sign-in, then report when it ends.
+ * The update only fills an empty trialEndsAt, so concurrent first sign-ins agree on one end time.
+ */
+export async function startOrReadTrial(organizationId: string): Promise<Date | null> {
+  const org = await prisma.organization.findUnique({
+    where: { id: organizationId },
+    select: { trialMinutes: true, trialEndsAt: true },
+  });
+  if (!org || org.trialMinutes == null || org.trialEndsAt) return org?.trialEndsAt ?? null;
+  await prisma.organization.updateMany({
+    where: { id: organizationId, trialEndsAt: null },
+    data: { trialEndsAt: new Date(Date.now() + org.trialMinutes * 60_000) },
+  });
+  const after = await prisma.organization.findUnique({ where: { id: organizationId }, select: { trialEndsAt: true } });
+  return after?.trialEndsAt ?? null;
 }
 
 const ADMIN_ROLES: readonly UserRole[] = ['SUPER_ADMIN', 'ADMIN'];
@@ -80,14 +108,27 @@ export async function getSessionFromRequest(req: NextRequest): Promise<TokenPayl
  */
 export async function requireAuthUser(req: NextRequest): Promise<AuthUser> {
   const session = await getSessionFromRequest(req);
+  return loadActiveUser(session.userId);
+}
 
+/**
+ * The user as an AuthUser, if the account is active and its organization's trial (if any) has
+ * not ended; otherwise 401, which signs the app out.
+ */
+export async function loadActiveUser(userId: string): Promise<AuthUser> {
   const user = await prisma.user.findUnique({
-    where: { id: session.userId },
-    select: { id: true, email: true, role: true, organizationId: true, hotelId: true, status: true },
+    where: { id: userId },
+    select: {
+      id: true, email: true, role: true, organizationId: true, hotelId: true, status: true,
+      organization: { select: { trialEndsAt: true } },
+    },
   });
 
   if (!user || user.status !== 'ACTIVE') {
     throw new UnauthorizedError('Account not found or inactive');
+  }
+  if (trialExpired(user.organization?.trialEndsAt)) {
+    throw new UnauthorizedError(TRIAL_EXPIRED_MESSAGE);
   }
 
   return {
@@ -96,6 +137,7 @@ export async function requireAuthUser(req: NextRequest): Promise<AuthUser> {
     role: user.role as UserRole,
     organizationId: user.organizationId,
     hotelId: user.hotelId,
+    trialEndsAt: user.organization?.trialEndsAt ? user.organization.trialEndsAt.toISOString() : null,
   };
 }
 

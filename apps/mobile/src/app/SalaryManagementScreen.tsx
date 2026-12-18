@@ -50,7 +50,7 @@ export const SalaryManagementScreen: React.FC = () => {
     new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', month: 'long', year: 'numeric' }).format(new Date())
   );
   // The admin's hotel view, shared across the app and kept until changed.
-  const { adminHotelView: filterHotel, setAdminHotelView: setFilterHotel } = useHotel();
+  const { hotels, adminHotelView: filterHotel, setAdminHotelView: setFilterHotel } = useHotel();
   const [payrollRows, setPayrollRows] = useState<StaffSalaryRow[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -160,22 +160,17 @@ export const SalaryManagementScreen: React.FC = () => {
               All Hotels
             </Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.chip, filterHotel === 'h-villa' && styles.chipActive]}
-            onPress={() => setFilterHotel('h-villa')}
-          >
-            <Text style={[styles.chipText, filterHotel === 'h-villa' && styles.chipTextActive]}>
-              The Villa
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.chip, filterHotel === 'h-navkar' && styles.chipActive]}
-            onPress={() => setFilterHotel('h-navkar')}
-          >
-            <Text style={[styles.chipText, filterHotel === 'h-navkar' && styles.chipTextActive]}>
-              Navkar Palace
-            </Text>
-          </TouchableOpacity>
+          {hotels.map((h) => (
+            <TouchableOpacity
+              key={h.id}
+              style={[styles.chip, filterHotel === h.id && styles.chipActive]}
+              onPress={() => setFilterHotel(h.id)}
+            >
+              <Text style={[styles.chipText, filterHotel === h.id && styles.chipTextActive]}>
+                {h.name}
+              </Text>
+            </TouchableOpacity>
+          ))}
         </View>
 
         {/* Summary Card */}

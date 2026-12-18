@@ -70,7 +70,7 @@ export const SalaryAdvancesScreen: React.FC = () => {
 
   // Form states
   const [staffName, setStaffName] = useState('');
-  const [targetHotelId, setTargetHotelId] = useState('h-villa');
+  const [targetHotelId, setTargetHotelId] = useState(hotels[0]?.id || '');
   const [amount, setAmount] = useState('2000');
   const [reason, setReason] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'UPI' | 'Bank Transfer'>('Cash');
@@ -209,7 +209,7 @@ export const SalaryAdvancesScreen: React.FC = () => {
             onPress={() => {
               setStaffName('');
               setSelectedStaffId('');
-              setTargetHotelId(filterHotel !== 'all' ? filterHotel : hotels[0]?.id || 'h-villa');
+              setTargetHotelId(filterHotel !== 'all' ? filterHotel : hotels[0]?.id || '');
               setAmount('');
               setReason('');
               setAdvanceDate(istToday());

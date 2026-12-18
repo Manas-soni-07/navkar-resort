@@ -68,7 +68,7 @@ export const StaffManagementScreen: React.FC = () => {
   const [phone, setPhone] = useState('+91 ');
   const [role, setRole] = useState('Receptionist');
   const [monthlySalary, setMonthlySalary] = useState('18000');
-  const [targetHotelId, setTargetHotelId] = useState('h-villa');
+  const [targetHotelId, setTargetHotelId] = useState(hotels[0]?.id || '');
   const [joinDate, setJoinDate] = useState('2025-01-01');
 
   const fetchStaff = useCallback(async () => {
@@ -99,7 +99,7 @@ export const StaffManagementScreen: React.FC = () => {
     setPhone('+91 ');
     setRole('Receptionist');
     setMonthlySalary('18000');
-    setTargetHotelId('h-villa');
+    setTargetHotelId(adminHotelView !== 'all' ? adminHotelView : hotels[0]?.id || '');
     setJoinDate(new Date().toISOString().split('T')[0]);
     setModalVisible(true);
   };

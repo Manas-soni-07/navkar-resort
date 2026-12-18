@@ -21,6 +21,7 @@ import { spacing, borderRadius, shadows } from '../theme/spacing';
 import { useNavigation } from '../hooks/useNavigation';
 import { useHotel } from '../hooks/useHotel';
 import { Header } from '../components/common/Header';
+import { TrialBanner } from '../components/common/TrialBanner';
 import { Badge } from '../components/common/Badge';
 import { Icon, IconName } from '../components/common/Icon';
 import { KPICard } from '../components/dashboard/KPICard';
@@ -47,7 +48,7 @@ export const ManagerDashboardScreen: React.FC = () => {
   } = useHotel();
 
   // Enforce single-hotel data isolation
-  const hotelId = currentUser?.hotelId || selectedHotelId || 'h-villa';
+  const hotelId = currentUser?.hotelId || selectedHotelId;
   const assignedHotelName =
     selectedHotel?.name || currentUser?.assignedHotel?.name || 'Your Hotel';
   const assignedHotelCode =
@@ -63,7 +64,6 @@ export const ManagerDashboardScreen: React.FC = () => {
 
   // Compute 6 core operational metrics for this assigned hotel only
   const kpis = useMemo(() => {
-    // 70 for Navkar Palace, 15 for The Villa
     // Available = free now and not held today by an advance / event booking.
     const { totalRooms, occupiedRooms, availableRooms, reservedRooms, reservedNotChosen } =
       hotelService.getRoomCountsToday(hotelRooms, hotelBookings, todayStr);
@@ -197,6 +197,7 @@ export const ManagerDashboardScreen: React.FC = () => {
       />
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        <TrialBanner />
         {/* Isolated Hotel Banner */}
         <View style={styles.assignedBanner}>
           <View style={styles.bannerIconBlock}>

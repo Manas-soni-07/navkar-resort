@@ -1,7 +1,7 @@
 /**
  * ResortOS - Hotel Management Screen (Admin Only)
  * View, create, edit, activate and deactivate hotels.
- * Initially manages: 1. THE VILLA | 2. NAVKAR PALACE & RESORT
+ * Manages the hotels of the signed-in admin's organization.
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
@@ -342,7 +342,7 @@ export const HotelsManagementScreen: React.FC = () => {
             <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               <Input
                 label="Hotel Name *"
-                placeholder="e.g. THE VILLA"
+                placeholder="e.g. GRAND PALACE"
                 value={name}
                 onChangeText={setName}
               />

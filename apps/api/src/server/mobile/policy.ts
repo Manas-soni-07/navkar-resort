@@ -65,6 +65,9 @@ export async function enforcePolicy(ctx: MobileContext, req: MobileRequest): Pro
   // Server-derived identity replaces anything the client claimed.
   req.headers['x-user-role'] = user.role;
   req.headers['x-user-hotel-id'] = user.hotelId ?? '';
+  // Read by the ported handlers to scope "all hotels" lists and new records (see scopeSql/orgOf).
+  req.headers['x-allowed-hotels'] = ctx.allowedHotelIds.join(',');
+  req.headers['x-user-org'] = user.organizationId;
 
   if (!isAdmin && ADMIN_ONLY.some(([m, re]) => (m === '*' || m === req.method) && re.test(req.path))) {
     throw new PolicyError(403, 'Access Denied: this action requires an Administrator account.');

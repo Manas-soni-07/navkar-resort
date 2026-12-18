@@ -4,7 +4,7 @@
  * server-side role validation, and role-based routing.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -31,7 +31,7 @@ type SelectedRole = 'admin' | 'manager';
 
 export const LoginScreen: React.FC = () => {
   const { navigate } = useNavigation();
-  const { login } = useHotel();
+  const { login, signOutNotice, clearSignOutNotice } = useHotel();
 
   // Selected Role in UI (Admin or Manager)
   const [selectedRole, setSelectedRole] = useState<SelectedRole>('admin');
@@ -41,6 +41,14 @@ export const LoginScreen: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
+
+  // Why the last session ended (e.g. a demo account that has expired): shown here once.
+  useEffect(() => {
+    if (signOutNotice) {
+      setErrorMessage(signOutNotice);
+      clearSignOutNotice();
+    }
+  }, [signOutNotice, clearSignOutNotice]);
 
   const handleRoleSelect = (role: SelectedRole) => {
     setSelectedRole(role);
@@ -136,9 +144,6 @@ export const LoginScreen: React.FC = () => {
               resizeMode="contain"
               accessibilityLabel="Guest Book - Hotel Check-in Software"
             />
-            <View style={styles.propertiesTag}>
-              <Text style={styles.propertiesText}>THE VILLA  •  NAVKAR PALACE & RESORT</Text>
-            </View>
           </View>
 
           {/* Form Card */}

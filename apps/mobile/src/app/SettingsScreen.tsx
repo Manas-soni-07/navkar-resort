@@ -85,7 +85,7 @@ export const SettingsScreen: React.FC = () => {
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Target Properties:</Text>
             <Text style={[styles.infoVal, { fontWeight: '700' }]}>
-              THE VILLA & NAVKAR PALACE & RESORT
+              {hotels.map((h) => h.name).join(' & ') || '-'}
             </Text>
           </View>
           <View style={styles.infoRow}>

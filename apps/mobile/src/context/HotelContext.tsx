@@ -56,6 +56,9 @@ export interface HotelContextType {
   setCurrentUser: (user: CurrentUser | null) => void;
   login: (email: string, password: string, role?: string) => Promise<{ success: boolean; user?: CurrentUser; error?: string }>;
   logout: () => void;
+  /** Why the server ended the last session (e.g. a demo account that expired), to show at sign-in. */
+  signOutNotice: string | null;
+  clearSignOutNotice: () => void;
 
   // Active selection
   selectedHotelId: string;
@@ -199,8 +202,13 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
   const [conciergeBookings, setConciergeBookings] = useState<ConciergeBooking[]>([]);
   const [shiftHandovers, setShiftHandovers] = useState<ShiftHandover[]>([]);
 
+  // Shown once on the sign-in screen after the server ended the session (e.g. a demo that expired).
+  const [signOutNotice, setSignOutNotice] = useState<string | null>(null);
+  const clearSignOutNotice = useCallback(() => setSignOutNotice(null), []);
+
   // Sign out locally whenever the server rejects the session (expired / revoked / deactivated).
-  const endSession = useCallback(() => {
+  const endSession = useCallback((notice: string | null = null) => {
+    setSignOutNotice(notice);
     setCurrentUser(null);
     apiClient.setAuth(null, null);
     setSelectedHotelId(initialHotelId);
@@ -341,7 +349,7 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
             setSelectedHotelId(result.user.hotelId);
           }
           // Non-blocking background sync for property collections
-          loadDatabaseData(result.user.hotelId || 'h-villa').catch((e) =>
+          loadDatabaseData(result.user.hotelId || undefined).catch((e) =>
             console.warn('Initial data sync warning:', e)
           );
           return { success: true, user: result.user };
@@ -355,8 +363,15 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
   );
 
   const logout = useCallback(() => {
-    endSession();
+    endSession(null);
   }, [endSession]);
+
+  // The hotel in use must be one of this account's hotels (the default above is one business's
+  // hotel; another organization's admin starts on their own first hotel).
+  useEffect(() => {
+    if (!currentUser || !hotels.length || selectedHotelId === 'all') return;
+    if (!hotels.some((h) => h.id === selectedHotelId)) setSelectedHotelId(hotels[0].id);
+  }, [currentUser, hotels, selectedHotelId]);
 
   // Active hotel object
   const selectedHotel = useMemo(() => {
@@ -365,18 +380,19 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
     return (
       hotels[0] || {
         id: selectedHotelId,
-        name: selectedHotelId === 'h-villa' ? 'THE VILLA' : 'NAVKAR PALACE & RESORT',
-        code: selectedHotelId === 'h-villa' ? 'TV-01' : 'NPR-02',
-        location: 'Jaipur, Rajasthan',
+        // Placeholder until the hotel list has loaded (never another business's details).
+        name: currentUser?.assignedHotel?.name || 'Hotel',
+        code: currentUser?.assignedHotel?.code || '',
+        location: '',
         starRating: 4,
-        totalRooms: selectedHotelId === 'h-villa' ? 15 : 70,
-        contactPhone: '+91 98290 55110',
-        managerName: 'Sunita Sharma',
+        totalRooms: 0,
+        contactPhone: '',
+        managerName: '',
         currency: 'INR',
-        tagline: 'Heritage Hospitality',
+        tagline: '',
       }
     );
-  }, [hotels, selectedHotelId]);
+  }, [hotels, selectedHotelId, currentUser]);
 
   // Filtered operational subsets
   // Today's date (India). It moves on by itself if the app stays open past midnight.
@@ -784,6 +800,8 @@ export const HotelProvider: React.FC<HotelProviderProps> = ({
     setCurrentUser,
     login,
     logout,
+    signOutNotice,
+    clearSignOutNotice,
     selectedHotelId,
     selectedHotel,
     hotels,

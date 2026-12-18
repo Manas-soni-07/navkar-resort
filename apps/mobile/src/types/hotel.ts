@@ -225,6 +225,8 @@ export interface CurrentUser {
     contactPhone?: string;
     address?: string;
   } | null;
+  /** Demo / trial accounts: when access ends (ISO). Absent or null for a permanent account. */
+  trialEndsAt?: string | null;
 }
 
 export interface AttendanceSummary {

@@ -48,7 +48,7 @@ export const ManagersManagementScreen: React.FC = () => {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [assignedHotelId, setAssignedHotelId] = useState(hotels[0]?.id || 'h-villa');
+  const [assignedHotelId, setAssignedHotelId] = useState(hotels[0]?.id || '');
   const [initialPassword, setInitialPassword] = useState('Password123!');
   const [newPassword, setNewPassword] = useState('');
 
@@ -74,7 +74,7 @@ export const ManagersManagementScreen: React.FC = () => {
     setFullName('');
     setEmail('');
     setPhone('+91 ');
-    setAssignedHotelId(hotels[0]?.id || 'h-villa');
+    setAssignedHotelId(hotels[0]?.id || '');
     setInitialPassword('Password123!');
     setModalVisible(true);
   };

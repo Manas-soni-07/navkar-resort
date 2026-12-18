@@ -9,7 +9,7 @@
  * Internal error messages are never sent to clients in production.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuthUser, isAdminRole, type AuthUser } from '@/lib/auth';
+import { requireAuthUser, loadActiveUser, isAdminRole, TRIAL_EXPIRED_MESSAGE, type AuthUser } from '@/lib/auth';
 import { verifyGuestExportToken } from '@/server/mobile/downloadLink';
 import { AppError } from '@/lib/errors';
 import { isProduction } from '@/lib/env';
@@ -76,9 +76,7 @@ async function handle(req: NextRequest): Promise<NextResponse> {
         if (!link || link.hotelId !== mreq.query.hotelId) {
           return reply(401, { error: 'This download link is invalid or has expired. Please export again from the app.' });
         }
-        const u = await prisma.user.findUnique({ where: { id: link.userId } });
-        if (!u || u.status !== 'ACTIVE') return reply(401, { error: 'Account is not active.' });
-        user = { id: u.id, email: u.email, role: u.role, organizationId: u.organizationId, hotelId: u.hotelId };
+        user = await loadActiveUser(link.userId);
       } else {
         user = await requireAuthUser(req);
       }
@@ -105,7 +103,9 @@ async function handle(req: NextRequest): Promise<NextResponse> {
     }
   } catch (err) {
     if (err instanceof PolicyError) return reply(err.status, { error: err.message });
-    if (err instanceof AppError) return reply(err.statusCode, { error: err.message });
+    if (err instanceof AppError) {
+      return reply(err.statusCode, { error: err.message, ...(err.message === TRIAL_EXPIRED_MESSAGE ? { code: 'TRIAL_EXPIRED' } : {}) });
+    }
     console.error(`[api/m] ${method} ${path} failed:`, err);
     return reply(500, { error: 'Server error. Please try again.' });
   }

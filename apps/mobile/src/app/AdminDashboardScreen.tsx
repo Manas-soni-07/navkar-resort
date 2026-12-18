@@ -1,6 +1,6 @@
 /**
  * ResortOS - Admin Dashboard & Control Console
- * Consolidated and Property-Specific Oversight for THE VILLA and NAVKAR PALACE & RESORT.
+ * Consolidated and Property-Specific Oversight for every hotel of the organization.
  * Displays 6 Core Operational Metrics, Interactive Dashboard Calendar, and 14 Admin Modules.
  */
 
@@ -23,6 +23,7 @@ import { spacing, borderRadius, shadows } from '../theme/spacing';
 import { useNavigation } from '../hooks/useNavigation';
 import { useHotel } from '../hooks/useHotel';
 import { Header } from '../components/common/Header';
+import { TrialBanner } from '../components/common/TrialBanner';
 import { Card } from '../components/common/Card';
 import { Badge } from '../components/common/Badge';
 import { Icon, IconName } from '../components/common/Icon';
@@ -54,7 +55,7 @@ export const AdminDashboardScreen: React.FC = () => {
     todayStr,
   } = useHotel();
 
-  // Hotel selector: 'all', 'h-villa', 'h-navkar'. Shared across the app and kept until changed.
+  // Hotel selector: 'all' or one of the organization's hotels. Shared across the app and kept until changed.
   const filterHotelId = adminHotelView;
   const [showPicker, setShowPicker] = useState<boolean>(false);
   const [activeBottomTab, setActiveBottomTab] = useState<'checkins' | 'checkouts' | 'recent'>('checkins');
@@ -81,7 +82,6 @@ export const AdminDashboardScreen: React.FC = () => {
 
   const metrics = useMemo(() => {
     const totalHotels = isAll ? hotels.length : 1;
-    // Exactly 70 for Navkar Palace, 15 for The Villa, 85 for Consolidated
     // Available = free now and not held today by an advance / event booking.
     const { totalRooms, occupiedRooms, cleaningRooms, maintenanceRooms, availableRooms, reservedRooms, reservedNotChosen } =
       hotelService.getRoomCountsToday(targetRooms, targetBookings, todayStr);
@@ -296,6 +296,7 @@ export const AdminDashboardScreen: React.FC = () => {
       )}
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        <TrialBanner />
         {/* Active Property Banner */}
         <View style={styles.propertyBanner}>
           <View style={styles.bannerIconBlock}>

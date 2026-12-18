@@ -4,7 +4,7 @@
  */
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
-import { generateToken, isAdminRole } from '@/lib/auth';
+import { generateToken, isAdminRole, startOrReadTrial, trialExpired, TRIAL_EXPIRED_MESSAGE } from '@/lib/auth';
 import { MobileRouter } from './router';
 import { signGuestExportToken } from './downloadLink';
 import { registerDocumentRoutes } from './documentRoutes';
@@ -30,7 +30,7 @@ export function buildSecureRoutes(ctx: MobileContext): MobileRouter {
       where: { id: user.id },
       select: { id: true, email: true, fullName: true, phone: true, role: true, hotelId: true },
     });
-    res.json({ user: u });
+    res.json({ user: u ? { ...u, trialEndsAt: user.trialEndsAt } : u });
   });
 
   // Signed 5-minute link for the Excel guest export (opened in the phone's browser).
@@ -135,6 +135,12 @@ publicRoutes.post('/auth/login', async (req, res) => {
     return res.status(403).json({ error: 'No hotel is assigned to this account. Please contact the administrator.' });
   }
 
+  // Trial / demo organizations: the first sign-in starts the clock; after it ends, no sign-in.
+  const trialEndsAt = await startOrReadTrial(user.organizationId);
+  if (trialExpired(trialEndsAt)) {
+    return res.status(403).json({ error: TRIAL_EXPIRED_MESSAGE, code: 'TRIAL_EXPIRED' });
+  }
+
   const { token } = await generateToken({
     userId: user.id,
     email: user.email,
@@ -167,6 +173,7 @@ publicRoutes.post('/auth/login', async (req, res) => {
       role: user.role,
       hotelId: user.hotelId,
       assignedHotel: user.hotel,
+      trialEndsAt: trialEndsAt ? trialEndsAt.toISOString() : null,
     },
   });
 });
