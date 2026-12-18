@@ -13,6 +13,7 @@
  *   node --env-file=.env.local scripts/demo-org.mjs extend demo 3         # add 3 days (from now if expired)
  *   node --env-file=.env.local scripts/demo-org.mjs delete test5          # remove a trial org and all its data
  * create prints each account's password once. Nothing here can touch an organization without a trial.
+ * revoke is immediate: an open app is signed out at its next request (within about a minute).
  */
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
